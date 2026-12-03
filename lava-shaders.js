@@ -5,6 +5,7 @@ precision highp float;
 in vec2 uv;
 uniform sampler2D a, b, c, d, e;
 uniform bool ribbons;
+uniform vec4 liquid;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -105,11 +106,11 @@ void main() {
   vec2 v = texture(a, uv - center * pixel()).xy;
   vec3 laplacian = left + right + bottom + top - 4.0 * state;
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
-  v += mix(0.105, ribbons ? 0.207 : 0.185, f.x) * laplacian.xy;
+  v += mix(0.105, liquid.x, f.x) * laplacian.xy;
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  v += (ribbons ? 0.087 : 0.26) * faceCurvature * (f.yz - f.x);
+  v += liquid.z * faceCurvature * (f.yz - f.x);
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-23.0 * (uv.x - 0.55) * (uv.x - 0.55));
   float roomTemperature = 1.0 - uv.y;
@@ -122,8 +123,8 @@ void main() {
   float faceHeat = 0.5 * (heat + top.z);
   // Subtract the hydrostatic baseline. The heater and cooled walls then
   // drive circulation in the bath as well as changing the wax buoyancy.
-  v.y += (ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
-       + 0.012 * verticalWax * (faceHeat - 0.48);
+  v.y += liquid.w * ((ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
+       + 0.012 * verticalWax * (faceHeat - 0.48));
 
   v *= ribbons ? 0.996 : 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
@@ -190,20 +191,19 @@ Ink flux(vec2 cell, vec2 axis) {
   float correction = 0.5 * (1.0 - abs(speed));
   vec4 backA = upwind.a - outside.a, aheadA = across.a - upwind.a;
   float backB = upwind.b - outside.b, aheadB = across.b - upwind.b;
-  if (!ribbons) {
-    vec4 first = speed * (upwind.a + correction * minmod(backA, aheadA));
-    float fifth = speed * (upwind.b + correction * minmod(backB, aheadB));
-    return Ink(first - 0.055 * (right.a - left.a), fifth - 0.055 * (right.b - left.b));
-  }
   // Sharper reconstruction and separate diffusion keep color boundaries inside the liquid.
-  vec4 slopeA = minmod(2.0 * minmod(backA, aheadA), 0.5 * (backA + aheadA));
-  float slopeB = minmod(2.0 * minmod(backB, aheadB), 0.5 * (backB + aheadB));
+  vec4 slopeA = minmod(backA, aheadA);
+  float slopeB = minmod(backB, aheadB);
+  if (ribbons) {
+    slopeA = minmod(2.0 * slopeA, 0.5 * (backA + aheadA));
+    slopeB = minmod(2.0 * slopeB, 0.5 * (backB + aheadB));
+  }
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
-  float volumeFlux = 0.046 * (leftMass - rightMass);
+  float volumeFlux = (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
   Ink donor = left;
   if (volumeFlux < 0.0) donor = right;
   float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
-  float mixing = 0.004 * min(leftMass, rightMass);
+  float mixing = liquid.y * min(leftMass, rightMass);
   vec4 first = speed * (upwind.a + correction * slopeA) + transport * donor.a
       + mixing * (left.a / max(0.001, leftMass) - right.a / max(0.001, rightMass));
   float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b

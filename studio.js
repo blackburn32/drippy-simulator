@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=10";
+import { createEngine } from "./engine.js?v=11";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, RIBBONS_PATTERN } from "./lava.js?v=10";
+import { isFluidPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=11";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -39,6 +39,9 @@ const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
 const size = document.querySelector("#size");
 const strength = document.querySelector("#strength");
 const flow = document.querySelector("#flow");
+const liquidPanel = document.querySelector("#liquid-settings");
+const liquidRanges = Array.from(liquidPanel.querySelectorAll("[data-liquid]"));
+const liquidSettings = Object.fromEntries(Object.entries(liquidDefaults).map(([pattern, defaults]) => [pattern, { ...defaults }]));
 const palette = document.querySelector("#palette");
 const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
@@ -113,6 +116,24 @@ function showPattern(pattern) {
   selectedPattern = pattern;
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
   updateHelp();
+  showLiquidSettings();
+}
+
+function reflectRange(control) {
+  const fill = (Number(control.value) - Number(control.min)) / (Number(control.max) - Number(control.min));
+  control.style.setProperty("--value", `${fill * 100}%`);
+  document.querySelector(`#${control.id}-value`).value = `${control.value}%`;
+}
+
+function showLiquidSettings() {
+  const settings = liquidSettings[selectedPattern];
+  liquidPanel.hidden = !settings;
+  if (!settings) return;
+  for (const control of liquidRanges) {
+    control.value = settings[control.id];
+    reflectRange(control);
+  }
+  engine?.configureLiquid(settings);
 }
 
 function saveArtwork() {
@@ -331,9 +352,7 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
 
 for (const control of [size, strength, flow]) {
   const update = () => {
-    const fill = (Number(control.value) - Number(control.min)) / (Number(control.max) - Number(control.min));
-    control.style.setProperty("--value", `${fill * 100}%`);
-    document.querySelector(`#${control.id}-value`).value = `${control.value}%`;
+    reflectRange(control);
     if (control === flow) {
       flowAmount = Number(flow.value) / 100;
       lastAnimation = 0;
@@ -344,6 +363,25 @@ for (const control of [size, strength, flow]) {
   control.addEventListener("input", update);
   update();
 }
+
+for (const control of liquidRanges) {
+  control.addEventListener("input", () => {
+    const settings = liquidSettings[selectedPattern];
+    if (!settings) return;
+    reflectRange(control);
+    settings[control.id] = Number(control.value);
+    engine?.configureLiquid(settings);
+    schedule();
+  });
+}
+
+document.querySelector("#reset-liquid").addEventListener("click", () => {
+  if (!isFluidPattern(selectedPattern)) return;
+  liquidSettings[selectedPattern] = { ...liquidDefaults[selectedPattern] };
+  showLiquidSettings();
+  schedule();
+  notice.textContent = "Reset liquid settings for this pattern.";
+});
 
 inkInput.addEventListener("input", () => {
   colors[selectedInk] = inkInput.value;

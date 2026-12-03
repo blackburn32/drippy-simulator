@@ -1,11 +1,15 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, refineShader, seedShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=10";
+} from "./lava-shaders.js?v=11";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
 export const isFluidPattern = pattern => pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
+export const liquidDefaults = {
+  [LAVA_PATTERN]: { viscosity: 61, mixing: 50, tension: 68, buoyancy: 50 },
+  [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
+};
 
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 192 : 144;
@@ -13,11 +17,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const textureNames = ["a", "b", "c", "d", "e"];
   const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
   const geometry = compileProgram(geometryShader, ["a", "b"]);
-  const forces = compileProgram(momentumShader, ["a", "b", "ribbons"]);
+  const forces = compileProgram(momentumShader, ["a", "b", "ribbons", "liquid"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b"]);
   const project = compileProgram(projectShader, ["a", "b"]);
-  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons"]);
+  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
   const measure = compileProgram(volumeShader, ["a", "b"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "ribbons"]);
@@ -42,6 +46,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let waxAdded = false;
   let refineNext = false;
   let ribbons = false;
+  const liquid = new Float32Array(4);
+  configure(liquidDefaults[LAVA_PATTERN]);
+
+  function configure({ viscosity, mixing, tension, buoyancy }) {
+    // Keep explicit diffusion within the grid solver's stable range.
+    liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), 0.0011 * mixing, 0.0038 * tension, 0.02 * buoyancy]);
+  }
 
   function framebuffer(textures) {
     const frame = gl.createFramebuffer();
@@ -83,6 +94,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     gl.viewport(0, 0, size?.width ?? (target ? width : displayWidth), size?.height ?? (target ? height : displayHeight));
     gl.useProgram(program.handle);
     if (program.uniforms.ribbons) gl.uniform1i(program.uniforms.ribbons, Number(ribbons));
+    if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -187,7 +199,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   return {
-    reset, advance, brush, snapshot, restore,
+    reset, advance, brush, snapshot, restore, configure,
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),
     render: colors => run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors)),
