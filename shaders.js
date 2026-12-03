@@ -1,4 +1,4 @@
-import { flowShader } from "./flow.js";
+import { flowShader } from "./flow.js?v=2";
 
 export const vertexShader = `#version 300 es
 out vec2 uv;

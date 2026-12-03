@@ -1,4 +1,4 @@
-import { vertexShader, pigmentShader, displayShader } from "./shaders.js";
+import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=2";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
