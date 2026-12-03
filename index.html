@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131313">
+  <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
+  <title>DrippySim — Marbling Studio</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark"><canvas data-icon="drop" aria-hidden="true"></canvas></span>
+        <div><h1>Drippy<span>Sim</span></h1><p>Liquid marbling studio</p></div>
+      </div>
+      <div class="header-actions">
+        <button id="undo" type="button" class="button secondary" disabled><canvas data-icon="undo" aria-hidden="true"></canvas>Undo</button>
+        <button id="export" type="button" class="button primary" disabled><canvas data-icon="download" aria-hidden="true"></canvas>Export PNG</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="art" aria-labelledby="canvas-title">
+        <header class="art-header">
+          <h2 id="canvas-title"><span class="status-light" aria-hidden="true"></span>Canvas</h2>
+          <span id="dimensions"></span>
+        </header>
+        <div class="tray">
+          <canvas id="marble" width="1200" height="900" aria-label="Interactive marbling canvas" aria-describedby="canvas-help" tabindex="0"></canvas>
+          <div id="cursor" hidden aria-hidden="true"></div>
+          <p id="error" hidden role="alert"></p>
+        </div>
+        <footer class="art-footer">
+          <p id="canvas-help">Drag across the canvas to curl the ink.</p>
+          <span id="canvas-tool">Swirl</span>
+        </footer>
+      </section>
+
+      <aside class="controls" aria-label="Marbling controls">
+        <section aria-labelledby="palette-title">
+          <header class="section-header"><h2 id="palette-title">Ink palette</h2><button id="shuffle" type="button" class="text-button">Shuffle</button></header>
+          <div id="palette" class="palette"></div>
+          <div class="color-actions">
+            <label class="color-control"><input id="ink-color" type="color" aria-label="Edit selected ink">Edit ink</label>
+            <label class="color-control"><input id="background" type="color" value="#20132e" aria-label="Edit background color">Background</label>
+          </div>
+        </section>
+        <section aria-labelledby="patterns-title">
+          <header class="section-header"><h2 id="patterns-title">Starting pattern</h2></header>
+          <div class="pattern-grid">
+            <button type="button" data-pattern="1" aria-pressed="true"><span class="pattern-preview veins"></span>Veins</button>
+            <button type="button" data-pattern="2" aria-pressed="false"><span class="pattern-preview pools"></span>Pools</button>
+            <button type="button" data-pattern="3" aria-pressed="false"><span class="pattern-preview rings"></span>Rings</button>
+            <button type="button" data-pattern="4" aria-pressed="false"><span class="pattern-preview feather"></span>Feather</button>
+            <button type="button" data-pattern="0" aria-pressed="false"><span class="pattern-preview blank"></span>Blank</button>
+          </div>
+        </section>
+        <section aria-labelledby="tools-title">
+          <header class="section-header"><h2 id="tools-title">Tools</h2></header>
+          <div class="tool-grid">
+            <button type="button" data-tool="drop" aria-pressed="false"><canvas data-icon="drop" aria-hidden="true"></canvas>Drop</button>
+            <button type="button" data-tool="smudge" aria-pressed="false"><canvas data-icon="smudge" aria-hidden="true"></canvas>Smudge</button>
+            <button type="button" data-tool="swirl" aria-pressed="true"><canvas data-icon="swirl" aria-hidden="true"></canvas>Swirl</button>
+            <button type="button" data-tool="comb" aria-pressed="false"><canvas data-icon="comb" aria-hidden="true"></canvas>Comb</button>
+            <button type="button" data-tool="blend" aria-pressed="false"><canvas data-icon="blend" aria-hidden="true"></canvas>Blend</button>
+          </div>
+        </section>
+        <section class="brush-controls" aria-labelledby="brush-title">
+          <header class="section-header"><h2 id="brush-title">Brush settings</h2></header>
+          <label for="size">Size <output id="size-value" for="size">38%</output></label>
+          <input id="size" type="range" min="5" max="100" value="38">
+          <label for="strength">Strength <output id="strength-value" for="strength">58%</output></label>
+          <input id="strength" type="range" min="5" max="100" value="58">
+        </section>
+      </aside>
+    </main>
+    <p id="notice" class="sr-only" role="status"></p>
+  </div>
+</body>
+</html>
