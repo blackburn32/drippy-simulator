@@ -259,7 +259,7 @@ Ink flux(vec2 cell, vec2 axis) {
   Ink donor = left;
   if (volumeFlux < 0.0) donor = right;
   float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
-  float mixing = liquid.y * min(leftMass, rightMass);
+  float mixing = liquid.y * (1.0 - abs(speed)) * min(leftMass, rightMass);
   vec4 first = speed * (upwind.a + correction * slopeA) + transport * donor.a
       + mixing * (left.a / max(0.001, leftMass) - right.a / max(0.001, rightMass));
   float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b
@@ -283,40 +283,58 @@ void main() {
   pigmentB = vec4(fifth / cap, 0, 0, 0);
 }`;
 
+export const colorGuideShader = `${header}
+layout(location = 0) out vec4 guideA;
+layout(location = 1) out vec4 guideB;
+vec4 smoothField(sampler2D field) {
+  vec2 delta = 0.72 * pixel();
+  return 0.25 * (texture(field, uv + delta) + texture(field, uv - delta)
+       + texture(field, uv + vec2(delta.x, -delta.y)) + texture(field, uv + vec2(-delta.x, delta.y)));
+}
+void main() {
+  guideA = smoothField(a);
+  guideB = smoothField(b);
+}`;
+
 export const separateColorsShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
 
 struct Ink { vec4 first; float fifth; };
-Ink inkAt(vec2 cell) { return Ink(sampleAt(a, cell), sampleAt(b, cell).r); }
+Ink inkAt(sampler2D first, sampler2D fifth, vec2 cell) {
+  return Ink(sampleAt(first, cell), sampleAt(fifth, cell).r);
+}
 
 // Swap equal amounts through a shared face, sending each pigment toward its
 // own phase. The per-face budget keeps the update nonnegative without clipping.
-Ink exchange(Ink left, Ink right) {
-  float leftVolume = phase(left.first, left.fifth);
-  float rightVolume = phase(right.first, right.fifth);
+Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide) {
+  float leftVolume = phase(leftGuide.first, leftGuide.fifth);
+  float rightVolume = phase(rightGuide.first, rightGuide.fifth);
   if (min(leftVolume, rightVolume) < 0.001) return Ink(vec4(0), 0.0);
-  vec4 preference = right.first / rightVolume - left.first / leftVolume;
-  float preferenceFifth = right.fifth / rightVolume - left.fifth / leftVolume;
-  vec4 fromLeft = left.first * smoothstep(vec4(0.006), vec4(0.19), preference);
-  vec4 fromRight = right.first * smoothstep(vec4(0.006), vec4(0.19), -preference);
-  float fifthLeft = left.fifth * smoothstep(0.006, 0.19, preferenceFifth);
-  float fifthRight = right.fifth * smoothstep(0.006, 0.19, -preferenceFifth);
+  vec4 preference = rightGuide.first / rightVolume - leftGuide.first / leftVolume;
+  float preferenceFifth = rightGuide.fifth / rightVolume - leftGuide.fifth / leftVolume;
+  vec4 fromLeft = left.first * smoothstep(vec4(0.024), vec4(0.22), preference);
+  vec4 fromRight = right.first * smoothstep(vec4(0.024), vec4(0.22), -preference);
+  float fifthLeft = left.fifth * smoothstep(0.024, 0.22, preferenceFifth);
+  float fifthRight = right.fifth * smoothstep(0.024, 0.22, -preferenceFifth);
   float totalLeft = phase(fromLeft, fifthLeft);
   float totalRight = phase(fromRight, fifthRight);
   float exchangeable = min(totalLeft, totalRight);
   if (exchangeable < 0.00001) return Ink(vec4(0), 0.0);
-  float amount = 0.22 * separation * exchangeable;
+  float amount = 0.19 * separation * exchangeable;
   float leftScale = amount / totalLeft;
   float rightScale = amount / totalRight;
   return Ink(leftScale * fromLeft - rightScale * fromRight, leftScale * fifthLeft - rightScale * fifthRight);
 }
 
 void main() {
-  Ink center = inkAt(vec2(0));
-  Ink left = exchange(inkAt(-east), center), right = exchange(center, inkAt(east));
-  Ink bottom = exchange(inkAt(-north), center), top = exchange(center, inkAt(north));
+  Ink center = inkAt(a, b, vec2(0));
+  Ink guide = inkAt(d, e, vec2(0));
+  Ink left = exchange(inkAt(a, b, -east), center, inkAt(d, e, -east), guide);
+  Ink right = exchange(center, inkAt(a, b, east), guide, inkAt(d, e, east));
+  Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide);
+  Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north));
   pigmentA = center.first + left.first - right.first + bottom.first - top.first;
   pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, 0, 0, 0);
   velocity = texture(c, uv);

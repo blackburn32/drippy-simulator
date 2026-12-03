@@ -1,7 +1,7 @@
 import {
-  brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
+  brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=12";
+} from "./lava-shaders.js?v=13";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -22,7 +22,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const pressure = compileProgram(pressureShader, ["a", "b"]);
   const project = compileProgram(projectShader, ["a", "b"]);
   const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
-  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "separation"]);
+  const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
+  const separateColors = compileProgram(separateColorsShader, [...textureNames, "separation"]);
   const measure = compileProgram(volumeShader, ["a", "b"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "ribbons"]);
@@ -36,6 +37,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const interfaceField = field();
   const colorStressField = field();
   const interfaceFrame = framebuffer([interfaceField.texture, colorStressField.texture]);
+  const guideFields = [field(), field()];
+  const guideFrame = framebuffer(guideFields.map(layer => layer.texture));
   const provisionalVelocity = field();
   const divergenceField = field();
   const volumeLayers = [field()];
@@ -57,7 +60,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     // Keep explicit diffusion within the grid solver's stable range.
     const miscibility = Math.min(1, mixing / 65);
     separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
-    const diffusion = 0.0011 * mixing * (1 - 0.91 * separation);
+    const diffusion = 0.012 * separation + 0.00075 * mixing * (1 - 0.91 * separation);
     liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
   }
 
@@ -158,7 +161,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     run(transport, next.ink, [inkA, inkB, projected]);
     [current, next] = [next, current];
     if (separation > 0) {
-      run(separateColors, next.all, current.fields);
+      run(colorGuide, guideFrame, current.fields.slice(0, 2));
+      run(separateColors, next.all, [...current.fields, ...guideFields]);
       [current, next] = [next, current];
     }
     if (refineNext) {
