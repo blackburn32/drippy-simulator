@@ -3,7 +3,7 @@ import { marbleFields } from "./marbling.js?v=10";
 const header = `#version 300 es
 precision highp float;
 in vec2 uv;
-uniform sampler2D a, b, c, d, e;
+uniform sampler2D a, b, c, d, e, f;
 uniform bool ribbons;
 uniform vec4 liquid;
 uniform float separation;
@@ -342,10 +342,30 @@ void main() {
 
 export const volumeShader = `${header}
 out vec4 result;
+
+float unlikeAcross(vec2 axis) {
+  vec4 minus = sampleAt(a, -axis), plus = sampleAt(a, axis);
+  float fifthMinus = sampleAt(b, -axis).r, fifthPlus = sampleAt(b, axis).r;
+  return phase(minus, fifthMinus) * phase(plus, fifthPlus) - dot(minus, plus) - fifthMinus * fifthPlus;
+}
+
 void main() {
   float mass = clamp(wax(vec2(0)), 0.0, 1.0);
   float mobility = mass * (1.0 - mass);
-  result = vec4(mass, mobility, mobility * (2.0 * mass - 1.0), 0);
+  float film = 0.0;
+  float wetting = smoothstep(0.48, 0.96, separation);
+  if (wetting > 0.0) {
+    // A film needs unlike liquids on opposing sides. An isolated filament
+    // or a collision between matching colors has no wetting penalty.
+    float straight = max(unlikeAcross(1.47 * east), unlikeAcross(1.47 * north));
+    float diagonal = max(unlikeAcross(vec2(1.04, 1.04)), unlikeAcross(vec2(1.04, -1.04)));
+    film = wetting * smoothstep(0.07, 0.72, max(straight, diagonal));
+  }
+  float credit = mobility * (1.0 - 0.98 * film);
+  float reaction = ribbons ? 0.36 : 0.42;
+  float regularization = reaction * mobility * (2.0 * mass - 1.0) * (1.0 - 0.72 * film);
+  float drainage = 0.49 * film * mass;
+  result = vec4(mass, credit, regularization, drainage);
 }`;
 
 export const sumShader = `${header}
@@ -370,14 +390,15 @@ void main() {
   vec4 first = texture(a, uv);
   float fifth = texture(b, uv).r;
   float mass = phase(first, fifth);
-  vec3 totals = texelFetch(c, ivec2(0), 0).rgb;
+  vec4 local = texture(f, uv);
+  vec4 totals = texelFetch(c, ivec2(0), 0);
   float goal = texelFetch(d, ivec2(0), 0).r;
-  // The double-well reaction restores the immiscible interface. Its weighted
-  // mean is removed so sharpening leaves total wax volume alone.
-  float reaction = ribbons ? 0.36 : 0.42;
-  float response = 0.85 * (goal - totals.x) - reaction * totals.z;
-  float correction = clamp(response / max(totals.y, 0.0001), -0.35, 0.35);
-  float amount = clamp(mass + mass * (1.0 - mass) * (reaction * (2.0 * mass - 1.0) + correction), 0.0, 1.0);
+  // Redistribute wax displaced by the bath film onto free surfaces,
+  // keeping the global volume constraint out of the contact line.
+  float response = 0.85 * (goal - totals.x) - totals.z + totals.w;
+  float limit = mix(0.35, 0.78, smoothstep(0.48, 0.96, separation));
+  float correction = clamp(response / max(totals.y, 0.0001), -0.35, limit);
+  float amount = clamp(mass + local.z - local.w + correction * local.y, 0.0, 1.0);
   float ratio = amount / max(mass, 0.00001);
   pigmentA = first * ratio;
   pigmentB = vec4(fifth * ratio, 0, 0, 0);

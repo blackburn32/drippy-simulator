@@ -1,7 +1,7 @@
 import {
   brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=13";
+} from "./lava-shaders.js?v=14";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -14,7 +14,7 @@ export const liquidDefaults = {
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 192 : 144;
   const height = width * 3 / 4;
-  const textureNames = ["a", "b", "c", "d", "e"];
+  const textureNames = ["a", "b", "c", "d", "e", "f"];
   const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
   const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation"]);
@@ -23,10 +23,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const project = compileProgram(projectShader, ["a", "b"]);
   const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
-  const separateColors = compileProgram(separateColorsShader, [...textureNames, "separation"]);
-  const measure = compileProgram(volumeShader, ["a", "b"]);
+  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation"]);
+  const measure = compileProgram(volumeShader, ["a", "b", "ribbons", "separation"]);
   const reduce = compileProgram(sumShader, ["a"]);
-  const refine = compileProgram(refineShader, [...textureNames, "ribbons"]);
+  const refine = compileProgram(refineShader, [...textureNames, "separation"]);
   const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink"]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons"]);
 
@@ -167,7 +167,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     }
     if (refineNext) {
       const volume = measureVolume();
-      run(refine, next.all, [current.fields[0], current.fields[1], volume, waxGoal, current.fields[2]]);
+      run(refine, next.all, [current.fields[0], current.fields[1], volume, waxGoal, current.fields[2], volumeLayers[0]]);
       [current, next] = [next, current];
     }
     refineNext = !refineNext;
