@@ -1,0 +1,227 @@
+const header = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D a, b, c, d;
+const vec2 east = vec2(1, 0), north = vec2(0, 1);
+vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
+vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
+float phase(vec4 first, float fifth) { return dot(first, vec4(1.0)) + fifth; }
+float wax(vec2 cell) { return phase(sampleAt(a, cell), sampleAt(b, cell).r); }
+float boundary(vec2 position, vec2 axis) { return float(dot(position, axis) < 1.0); }
+`;
+
+export const seedShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+
+float pool(vec2 p, vec2 center, vec2 radii) {
+  return (length((p - center) / radii) - 1.0) * min(radii.x, radii.y);
+}
+float join(float x, float y) {
+  float overlap = max(0.038 - abs(x - y), 0.0);
+  return min(x, y) - overlap * overlap / 0.152;
+}
+void main() {
+  vec2 p = (uv - 0.5) * vec2(4.0 / 3.0, 1.0);
+  float plum = pool(p, vec2(-0.09, 0.23), vec2(0.125, 0.104));
+  float purple = join(pool(p, vec2(-0.34, -0.40), vec2(0.195, 0.12)),
+                      pool(p, vec2(-0.26, -0.26), vec2(0.107, 0.13)));
+  float orange = join(pool(p, vec2(0.23, -0.43), vec2(0.24, 0.09)),
+                      pool(p, vec2(0.18, -0.30), vec2(0.11, 0.13)));
+  float cream = pool(p, vec2(0.34, 0.12), vec2(0.082, 0.09));
+  float pink = join(pool(p, vec2(0.31, 0.40), vec2(0.168, 0.092)),
+                    pool(p, vec2(0.21, 0.31), vec2(0.091, 0.066)));
+  pigmentA = 1.0 - smoothstep(-0.010, 0.010, vec4(plum, purple, orange, cream));
+  pigmentB = vec4(1.0 - smoothstep(-0.010, 0.010, pink), 0, 0, 0);
+  float total = max(1.0, phase(pigmentA, pigmentB.r));
+  pigmentA /= total;
+  pigmentB /= total;
+  velocity = vec4(0, 0, 1.0 - uv.y, 0);
+}`;
+
+export const geometryShader = `${header}
+out vec4 geometry;
+void main() {
+  vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
+  vec2 normal = gradient * inversesqrt(dot(gradient, gradient) + 0.0012);
+  geometry = vec4(normal, wax(vec2(0)), 0);
+}`;
+
+export const momentumShader = `${header}
+out vec4 momentum;
+
+float curvature(vec2 cell) {
+  vec2 changeX = sampleAt(b, cell + east).xy - sampleAt(b, cell - east).xy;
+  vec2 changeY = sampleAt(b, cell + north).xy - sampleAt(b, cell - north).xy;
+  return -0.5 * (changeX.x + changeY.y);
+}
+
+void main() {
+  vec3 state = texture(a, uv).rgb;
+  vec3 left = sampleAt(a, -east).rgb, right = sampleAt(a, east).rgb;
+  vec3 bottom = sampleAt(a, -north).rgb, top = sampleAt(a, north).rgb;
+  // Velocity components live on the right and top faces of each cell.
+  vec2 center = vec2(state.x + left.x, state.y + bottom.y) * 0.5;
+  vec2 v = texture(a, uv - center * pixel()).xy;
+  vec3 laplacian = left + right + bottom + top - 4.0 * state;
+  vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
+  v += mix(0.065, 0.13, f.x) * laplacian.xy;
+
+  float k = curvature(vec2(0));
+  vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
+  v += 0.12 * faceCurvature * (f.yz - f.x);
+  float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
+  float heater = exp(-36.0 * (uv.x - 0.62) * (uv.x - 0.62));
+  float roomTemperature = 1.0 - uv.y + 0.13 * heater * (1.0 - uv.y);
+  heat = clamp(mix(heat, roomTemperature, 0.003), 0.0, 1.0);
+  heat = mix(heat, 1.0, (1.0 - smoothstep(0.0, 0.10, uv.y)) * 0.19);
+  heat = mix(heat, 0.0, smoothstep(0.90, 1.0, uv.y) * 0.19);
+  float verticalWax = 0.5 * (f.x + f.z);
+  v.y += 0.030 * verticalWax * (0.5 * (heat + top.z) - 0.48);
+
+  v *= 0.994;
+  v = clamp(v, vec2(-0.39), vec2(0.39));
+  v.x *= boundary(uv + east * pixel(), east);
+  v.y *= boundary(uv + north * pixel(), north);
+  momentum = vec4(v, heat, 0);
+}`;
+
+export const divergenceShader = `${header}
+out vec4 result;
+void main() {
+  vec2 v = texture(a, uv).xy;
+  float left = sampleAt(a, -east).x * float(uv.x >= pixel().x);
+  float bottom = sampleAt(a, -north).y * float(uv.y >= pixel().y);
+  result = vec4(v.x + v.y - left - bottom, 0, 0, 0);
+}`;
+
+export const pressureShader = `${header}
+out vec4 result;
+void main() {
+  vec2 h = pixel();
+  vec4 open = vec4(greaterThanEqual(uv, h), lessThan(uv + h, vec2(1.0)));
+  float neighbors = dot(open, vec4(sampleAt(a, -east).r, sampleAt(a, -north).r,
+                                  sampleAt(a, east).r, sampleAt(a, north).r));
+  float target = (neighbors - texture(b, uv).r) / dot(open, vec4(1.0));
+  result = vec4(mix(texture(a, uv).r, target, 0.8), 0, 0, 0);
+}`;
+
+export const projectShader = `${header}
+out vec4 result;
+void main() {
+  vec3 v = texture(a, uv).xyz;
+  float pressure = texture(b, uv).r;
+  v.xy -= vec2(sampleAt(b, east).r, sampleAt(b, north).r) - pressure;
+  v.xy = clamp(v.xy, vec2(-0.44), vec2(0.44));
+  v.x *= boundary(uv + east * pixel(), east);
+  v.y *= boundary(uv + north * pixel(), north);
+  result = vec4(v, 0);
+}`;
+
+export const transportShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+
+struct Ink { vec4 a; float b; };
+Ink at(vec2 offset) { return Ink(sampleAt(a, offset), sampleAt(b, offset).r); }
+vec4 minmod(vec4 x, vec4 y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
+float minmod(float x, float y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
+
+// Each face uses one shared flux for its two cells. The limiter preserves
+// small necks and keeps the transported pigment within its neighboring range.
+Ink flux(vec2 cell, vec2 axis) {
+  if (dot(uv + cell * pixel(), axis) < 0.0 || dot(uv + (cell + axis) * pixel(), axis) >= 1.0) {
+    return Ink(vec4(0), 0.0);
+  }
+  float speed = dot(sampleAt(c, cell).xy, axis);
+  Ink left = at(cell), right = at(cell + axis);
+  Ink upwind = speed >= 0.0 ? left : right;
+  Ink outside = at(speed >= 0.0 ? cell - axis : cell + 2.0 * axis);
+  Ink across = speed >= 0.0 ? right : left;
+  float correction = 0.5 * (1.0 - abs(speed));
+  vec4 first = speed * (upwind.a + correction * minmod(upwind.a - outside.a, across.a - upwind.a));
+  float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
+  float concentration = 0.5 * (phase(left.a, left.b) + phase(right.a, right.b));
+  vec2 normal = 0.5 * (sampleAt(d, cell).xy + sampleAt(d, cell + axis).xy);
+  float compression = 0.18 * concentration * (1.0 - concentration) * dot(normal, axis);
+  Ink material = compression >= 0.0 ? left : right;
+  float amount = compression / max(0.015, phase(material.a, material.b));
+  return Ink(first + amount * material.a, fifth + amount * material.b);
+}
+
+void main() {
+  Ink here = at(vec2(0));
+  Ink right = flux(vec2(0), east), left = flux(-east, east);
+  Ink top = flux(vec2(0), north), bottom = flux(-north, north);
+  vec4 mass = max(vec4(0), here.a - right.a + left.a - top.a + bottom.a);
+  float fifth = max(0.0, here.b - right.b + left.b - top.b + bottom.b);
+  float cap = max(1.0, phase(mass, fifth));
+  pigmentA = mass / cap;
+  pigmentB = vec4(fifth / cap, 0, 0, 0);
+}`;
+
+export const brushShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+uniform vec2 point, motion;
+uniform float radius, strength;
+uniform int tool, ink;
+void main() {
+  vec2 offset = (uv - point) * vec2(4.0 / 3.0, 1.0);
+  float r = length(offset);
+  float weight = 1.0 - smoothstep(0.0, radius, r);
+  pigmentA = texture(a, uv);
+  pigmentB = texture(b, uv);
+  velocity = texture(c, uv);
+  if (tool == 5) {
+    float drop = radius * mix(0.30, 0.74, strength);
+    float coverage = 1.0 - smoothstep(drop - pixel().y, drop + pixel().y, r);
+    vec4 chosen = vec4(float(ink == 0), float(ink == 1), float(ink == 2), float(ink == 3));
+    pigmentA = mix(pigmentA, chosen, coverage);
+    pigmentB.r = mix(pigmentB.r, float(ink == 4), coverage);
+    velocity.xy += offset * weight * 3.0 * strength;
+  } else if (tool == 9) {
+    vec4 sumA = vec4(0);
+    float sumB = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float angle = float(i) * 0.785398;
+      vec2 neighbor = uv + vec2(cos(angle) * 0.75, sin(angle)) * radius * 0.27;
+      sumA += texture(a, neighbor);
+      sumB += texture(b, neighbor).r;
+    }
+    float amount = phase(pigmentA, pigmentB.r) / max(0.0001, phase(sumA, sumB));
+    float blend = 0.65 * strength * weight * step(0.0001, phase(sumA, sumB));
+    pigmentA = mix(pigmentA, sumA * amount, blend);
+    pigmentB.r = mix(pigmentB.r, sumB * amount, blend);
+  } else {
+    vec2 force = motion * 23.0;
+    if (tool == 7) force = vec2(-offset.y, offset.x) * (1.8 / radius);
+    if (tool == 8) {
+      vec2 axis = normalize(motion + vec2(0.00001, 0));
+      float across = dot(offset, vec2(-axis.y, axis.x)) / radius;
+      force *= pow(0.5 + 0.5 * cos(across * 15.7), 3.0);
+    }
+    velocity.xy += force * weight * strength;
+  }
+  velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
+}`;
+
+export const waxDisplayShader = `${header}
+uniform vec3 palette[6];
+out vec4 color;
+void main() {
+  vec4 first = texture(a, uv);
+  float fifth = texture(b, uv).r;
+  float total = phase(first, fifth);
+  vec3 material = (palette[0] * first.x + palette[1] * first.y + palette[2] * first.z
+                 + palette[3] * first.w + palette[4] * fifth) / max(total, 0.001);
+  vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
+  float rim = clamp(length(gradient), 0.0, 1.0);
+  float light = dot(gradient, vec2(0.38, -0.66));
+  vec3 bath = palette[5] * (0.83 + 0.24 * uv.y);
+  vec3 waxColor = material * (0.91 + light * 0.36) + vec3(0.035 + rim * 0.075 + max(0.0, light) * 0.12);
+  float coverage = smoothstep(0.20, 0.81, total);
+  color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}`;

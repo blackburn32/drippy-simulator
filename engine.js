@@ -1,5 +1,5 @@
-import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=3";
-import { LAVA_BODY_COUNT, LAVA_PATTERN, updateLavaBodies } from "./lava.js?v=3";
+import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=4";
+import { createLava, LAVA_PATTERN } from "./lava.js?v=4";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -12,10 +12,9 @@ export function createEngine(canvas, width) {
   const attachments = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1];
   const vertex = compile(gl.VERTEX_SHADER, vertexShader);
   const pigment = program(pigmentShader, ["previousA", "previousB", "scale", "point", "direction", "radius", "strength", "seed", "selectedInk", "mode"]);
-  const display = program(displayShader, [
-    "previousA", "previousB", "palette[0]", "flowTime", "flowAmount", "lava", "bodies[0]",
-  ]);
-  const bodies = new Float32Array(LAVA_BODY_COUNT * 4);
+  const display = program(displayShader, ["previousA", "previousB", "palette[0]", "flowTime", "flowAmount"]);
+  const lava = gl.getExtension("EXT_color_buffer_float") ? createLava(gl, program, width, height) : null;
+  let usingLava = false;
   gl.deleteShader(vertex);
   gl.viewport(0, 0, width, height);
 
@@ -92,6 +91,12 @@ export function createEngine(canvas, width) {
   }
 
   function preset(mode, seed) {
+    usingLava = mode === LAVA_PATTERN && Boolean(lava);
+    if (usingLava) {
+      lava.reset();
+      return;
+    }
+    gl.viewport(0, 0, width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, current.frame);
     bindTextures(scratch.textures);
     gl.useProgram(pigment.handle);
@@ -102,6 +107,10 @@ export function createEngine(canvas, width) {
   }
 
   function brush(mode, point, direction, radius, strength, ink) {
+    if (usingLava) {
+      lava.brush(mode, point, direction, radius, strength, ink);
+      return;
+    }
     const reach = radius * height * (mode === 5 ? 2.2 : 1) + 2;
     const x = Math.max(0, Math.floor(point[0] * width - reach));
     const y = Math.max(0, Math.floor(point[1] * height - reach));
@@ -109,6 +118,7 @@ export function createEngine(canvas, width) {
     const top = Math.min(height, Math.ceil(point[1] * height + reach));
     if (x >= right || y >= top) return;
 
+    gl.viewport(0, 0, width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.frame);
     bindTextures(current.textures);
     gl.useProgram(pigment.handle);
@@ -126,32 +136,47 @@ export function createEngine(canvas, width) {
     copy(scratch, current, x, y, right, top);
   }
 
-  function render(colors, time, amount, pattern) {
+  function render(colors, time, amount) {
+    if (usingLava) {
+      lava.render(colors);
+      return;
+    }
+    gl.viewport(0, 0, width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     bindTextures(current.textures);
     gl.useProgram(display.handle);
     gl.uniform3fv(display.uniforms["palette[0]"], colors);
     gl.uniform1f(display.uniforms.flowTime, time);
     gl.uniform1f(display.uniforms.flowAmount, amount);
-    const lava = pattern === LAVA_PATTERN;
-    gl.uniform1i(display.uniforms.lava, Number(lava));
-    if (lava) {
-      updateLavaBodies(bodies, time);
-      gl.uniform4fv(display.uniforms["bodies[0]"], bodies);
-    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
   function snapshot() {
+    if (usingLava) return { lava: true, frame: lava.snapshot() };
     const saved = reusable.pop() ?? buffer();
     copy(current, saved, 0, 0, width, height);
-    return saved;
+    return { lava: false, frame: saved };
   }
 
   function restore(saved) {
+    usingLava = saved.lava;
+    if (usingLava) {
+      lava.restore(saved.frame);
+      return;
+    }
     reusable.push(current);
-    current = saved;
+    current = saved.frame;
   }
 
-  return { preset, brush, render, snapshot, restore, recycle: saved => reusable.push(saved) };
+  function recycle(saved) {
+    if (saved.lava) lava.recycle(saved.frame);
+    else reusable.push(saved.frame);
+  }
+
+  return {
+    preset, brush, render, snapshot, restore, recycle,
+    supportsLava: Boolean(lava),
+    advance: (seconds, amount) => { if (usingLava) lava.advance(seconds, amount); },
+    settleBrush: () => { if (usingLava) lava.settleBrush(); },
+  };
 }
