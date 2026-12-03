@@ -45,7 +45,7 @@ out vec4 geometry;
 void main() {
   vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
   vec2 normal = gradient * inversesqrt(dot(gradient, gradient) + 0.0012);
-  geometry = vec4(normal, wax(vec2(0)), 0);
+  geometry = vec4(normal, wax(vec2(0)), length(gradient));
 }`;
 
 export const momentumShader = `${header}
@@ -74,13 +74,18 @@ void main() {
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
   v += 0.26 * faceCurvature * (f.yz - f.x);
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
-  float heater = exp(-36.0 * (uv.x - 0.62) * (uv.x - 0.62));
-  float roomTemperature = 1.0 - uv.y + 0.13 * heater * (1.0 - uv.y);
+  float heater = exp(-23.0 * (uv.x - 0.55) * (uv.x - 0.55));
+  float roomTemperature = 1.0 - uv.y;
   heat = clamp(mix(heat, roomTemperature, 0.003), 0.0, 1.0);
-  heat = mix(heat, 1.0, (1.0 - smoothstep(0.0, 0.10, uv.y)) * 0.19);
+  heat = mix(heat, mix(0.48, 1.0, heater), (1.0 - smoothstep(0.0, 0.12, uv.y)) * 0.20);
   heat = mix(heat, 0.0, smoothstep(0.90, 1.0, uv.y) * 0.19);
+  float wall = 1.0 - smoothstep(0.0, 0.10, min(uv.x, 1.0 - uv.x));
+  heat = mix(heat, 0.20, 0.065 * wall);
   float verticalWax = 0.5 * (f.x + f.z);
-  v.y += 0.012 * verticalWax * (0.5 * (heat + top.z) - 0.48);
+  float faceHeat = 0.5 * (heat + top.z);
+  // Subtract the hydrostatic baseline. The heater and cooled walls then
+  // drive circulation in the bath as well as changing the wax buoyancy.
+  v.y += 0.016 * (faceHeat - roomTemperature) + 0.012 * verticalWax * (faceHeat - 0.48);
 
   v *= 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
@@ -148,14 +153,15 @@ Ink flux(vec2 cell, vec2 axis) {
   vec4 first = speed * (upwind.a + correction * minmod(upwind.a - outside.a, across.a - upwind.a));
   float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
   float concentration = 0.5 * (phase(left.a, left.b) + phase(right.a, right.b));
-  vec2 normal = 0.5 * (sampleAt(d, cell).xy + sampleAt(d, cell + axis).xy);
-  float compression = 0.059 * concentration * (1.0 - concentration) * dot(normal, axis);
+  vec4 faceGeometry = 0.5 * (sampleAt(d, cell) + sampleAt(d, cell + axis));
+  float edge = smoothstep(0.095, 0.24, faceGeometry.w);
+  float compression = 0.054 * concentration * (1.0 - concentration) * dot(faceGeometry.xy, axis) * edge;
   Ink material = left;
   if (compression < 0.0) material = right;
   float amount = compression / max(0.015, phase(material.a, material.b));
   // A small diffusion balances compression across the resolved interface.
-  return Ink(first + amount * material.a - 0.080 * (right.a - left.a),
-             fifth + amount * material.b - 0.080 * (right.b - left.b));
+  return Ink(first + amount * material.a - 0.064 * (right.a - left.a),
+             fifth + amount * material.b - 0.064 * (right.b - left.b));
 }
 
 void main() {
@@ -235,6 +241,6 @@ void main() {
   float light = dot(gradient, vec2(0.38, -0.66));
   vec3 bath = palette[5] * (0.83 + 0.24 * uv.y);
   vec3 waxColor = material * (0.91 + light * 0.36) + vec3(0.035 + rim * 0.075 + max(0.0, light) * 0.12);
-  float coverage = smoothstep(0.20, 0.81, total);
+  float coverage = smoothstep(0.32, 0.68, total);
   color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;
