@@ -1,5 +1,5 @@
-import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=4";
-import { createLava, LAVA_PATTERN } from "./lava.js?v=9";
+import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=10";
+import { createLava, isFluidPattern } from "./lava.js?v=10";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -98,9 +98,9 @@ export function createEngine(canvas, width) {
   }
 
   function preset(mode, seed) {
-    usingLava = mode === LAVA_PATTERN && Boolean(lava);
+    usingLava = isFluidPattern(mode) && Boolean(lava);
     if (usingLava) {
-      lava.reset();
+      lava.reset(mode);
       return;
     }
     gl.viewport(0, 0, width, height);

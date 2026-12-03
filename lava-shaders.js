@@ -1,7 +1,10 @@
+import { marbleFields } from "./marbling.js?v=10";
+
 const header = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D a, b, c, d, e;
+uniform bool ribbons;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -14,6 +17,8 @@ export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
+uniform vec2 gridStep;
+${marbleFields}
 
 float pool(vec2 p, vec2 center, vec2 radii) {
   return (length((p - center) / radii) - 1.0) * min(radii.x, radii.y);
@@ -22,8 +27,40 @@ float join(float x, float y) {
   float overlap = max(0.038 - abs(x - y), 0.0);
   return min(x, y) - overlap * overlap / 0.152;
 }
+
+float stream(vec2 position) {
+  vec2 wall = sin(3.14159265 * position);
+  vec2 p = position - 0.5;
+  float rolls = sin(5.0 * p.x - 2.8 * p.y) + 0.42 * cos(9.5 * p.x + 6.0 * p.y);
+  float envelope = wall.x * wall.y;
+  return 0.048 * envelope * envelope * rolls;
+}
+
+void ribbonSeed(vec2 p) {
+  vec2 q = p + 0.078 * vec2(sin(7.5 * p.y + 3.0 * p.x), sin(5.1 * p.x - 3.0 * p.y));
+  float main = join(pool(q, vec2(-0.36, 0.14), vec2(0.41, 0.34)),
+                    pool(q, vec2(0.36, -0.08), vec2(0.41, 0.37)));
+  main = join(main, pool(q, vec2(0.00, -0.02), vec2(0.32, 0.15)));
+  float bottom = pool(q, vec2(-0.34, -0.39), vec2(0.35, 0.12));
+  float top = pool(q, vec2(0.39, 0.40), vec2(0.29, 0.095));
+  float mass = 1.0 - smoothstep(-0.009, 0.009, min(main, min(top, bottom)));
+  bands(veinPhase(p + vec2(-0.03, 0.015), 17.0, 0.83), pigmentA, pigmentB);
+  pigmentA.x += max(0.0, 1.0 - phase(pigmentA, pigmentB.r));
+  pigmentA *= mass;
+  pigmentB *= mass;
+  // A discrete curl gives each face its initial velocity with closed walls.
+  vec2 corner = uv + gridStep * 0.5;
+  float flow = stream(corner);
+  vec2 motion = vec2(flow - stream(corner - gridStep * north), stream(corner - gridStep * east) - flow) / gridStep.y;
+  velocity = vec4(motion, 1.0 - uv.y, 0);
+}
+
 void main() {
   vec2 p = (uv - 0.5) * vec2(4.0 / 3.0, 1.0);
+  if (ribbons) {
+    ribbonSeed(p);
+    return;
+  }
   float plum = pool(p, vec2(-0.09, 0.23), vec2(0.125, 0.104));
   float purple = join(pool(p, vec2(-0.34, -0.40), vec2(0.195, 0.12)),
                       pool(p, vec2(-0.26, -0.26), vec2(0.107, 0.13)));
@@ -68,11 +105,11 @@ void main() {
   vec2 v = texture(a, uv - center * pixel()).xy;
   vec3 laplacian = left + right + bottom + top - 4.0 * state;
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
-  v += mix(0.105, 0.185, f.x) * laplacian.xy;
+  v += mix(0.105, ribbons ? 0.207 : 0.185, f.x) * laplacian.xy;
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  v += 0.26 * faceCurvature * (f.yz - f.x);
+  v += (ribbons ? 0.087 : 0.26) * faceCurvature * (f.yz - f.x);
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-23.0 * (uv.x - 0.55) * (uv.x - 0.55));
   float roomTemperature = 1.0 - uv.y;
@@ -85,9 +122,10 @@ void main() {
   float faceHeat = 0.5 * (heat + top.z);
   // Subtract the hydrostatic baseline. The heater and cooled walls then
   // drive circulation in the bath as well as changing the wax buoyancy.
-  v.y += 0.009 * (faceHeat - roomTemperature) + 0.012 * verticalWax * (faceHeat - 0.48);
+  v.y += (ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
+       + 0.012 * verticalWax * (faceHeat - 0.48);
 
-  v *= 0.989;
+  v *= ribbons ? 0.996 : 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east);
   v.y *= boundary(uv + north * pixel(), north);
@@ -150,9 +188,27 @@ Ink flux(vec2 cell, vec2 axis) {
   }
   Ink outside = at(speed >= 0.0 ? cell - axis : cell + 2.0 * axis);
   float correction = 0.5 * (1.0 - abs(speed));
-  vec4 first = speed * (upwind.a + correction * minmod(upwind.a - outside.a, across.a - upwind.a));
-  float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
-  return Ink(first - 0.055 * (right.a - left.a), fifth - 0.055 * (right.b - left.b));
+  vec4 backA = upwind.a - outside.a, aheadA = across.a - upwind.a;
+  float backB = upwind.b - outside.b, aheadB = across.b - upwind.b;
+  if (!ribbons) {
+    vec4 first = speed * (upwind.a + correction * minmod(backA, aheadA));
+    float fifth = speed * (upwind.b + correction * minmod(backB, aheadB));
+    return Ink(first - 0.055 * (right.a - left.a), fifth - 0.055 * (right.b - left.b));
+  }
+  // Sharper reconstruction and separate diffusion keep color boundaries inside the liquid.
+  vec4 slopeA = minmod(2.0 * minmod(backA, aheadA), 0.5 * (backA + aheadA));
+  float slopeB = minmod(2.0 * minmod(backB, aheadB), 0.5 * (backB + aheadB));
+  float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
+  float volumeFlux = 0.046 * (leftMass - rightMass);
+  Ink donor = left;
+  if (volumeFlux < 0.0) donor = right;
+  float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
+  float mixing = 0.004 * min(leftMass, rightMass);
+  vec4 first = speed * (upwind.a + correction * slopeA) + transport * donor.a
+      + mixing * (left.a / max(0.001, leftMass) - right.a / max(0.001, rightMass));
+  float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b
+      + mixing * (left.b / max(0.001, leftMass) - right.b / max(0.001, rightMass));
+  return Ink(first, fifth);
 }
 
 void main() {
@@ -205,7 +261,7 @@ void main() {
   float goal = texelFetch(d, ivec2(0), 0).r;
   // The double-well reaction restores the immiscible interface. Its weighted
   // mean is removed so sharpening leaves total wax volume alone.
-  const float reaction = 0.42;
+  float reaction = ribbons ? 0.36 : 0.42;
   float response = 0.85 * (goal - totals.x) - reaction * totals.z;
   float correction = clamp(response / max(totals.y, 0.0001), -0.35, 0.35);
   float amount = clamp(mass + mass * (1.0 - mass) * (reaction * (2.0 * mass - 1.0) + correction), 0.0, 1.0);
@@ -275,7 +331,8 @@ void main() {
   float rim = clamp(length(gradient), 0.0, 1.0);
   float light = dot(gradient, vec2(0.38, -0.66));
   vec3 bath = palette[5] * (0.83 + 0.24 * uv.y);
-  vec3 waxColor = material * (0.91 + light * 0.36) + vec3(0.035 + rim * 0.075 + max(0.0, light) * 0.12);
+  vec3 waxColor = material * ((ribbons ? 0.99 : 0.91) + light * 0.36)
+      + vec3((ribbons ? 0.009 : 0.035) + rim * 0.075 + max(0.0, light) * 0.12);
   float coverage = smoothstep(0.32, 0.68, total);
   color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;

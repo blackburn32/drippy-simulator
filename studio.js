@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=9";
+import { createEngine } from "./engine.js?v=10";
 import { flowPoint } from "./flow.js?v=3";
-import { LAVA_PATTERN } from "./lava.js?v=9";
+import { isFluidPattern, RIBBONS_PATTERN } from "./lava.js?v=10";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -49,7 +49,7 @@ let colors = [...themes[0]];
 let pigmentColors;
 let selectedInk = 0;
 let selectedTool = "swirl";
-let selectedPattern = LAVA_PATTERN;
+let selectedPattern = RIBBONS_PATTERN;
 let theme = 0;
 let engine;
 let activeStroke;
@@ -106,7 +106,7 @@ function selectTool(name) {
 }
 
 function updateHelp() {
-  help.textContent = selectedPattern === LAVA_PATTERN ? lavaHelp[selectedTool] : tools[selectedTool].help;
+  help.textContent = isFluidPattern(selectedPattern) ? lavaHelp[selectedTool] : tools[selectedTool].help;
 }
 
 function showPattern(pattern) {
@@ -162,7 +162,7 @@ function animate(now) {
     return;
   }
   const seconds = lastAnimation ? Math.min(elapsed, 55) * 0.001 : 0;
-  if (playing && flowAmount && selectedPattern !== LAVA_PATTERN) {
+  if (playing && flowAmount && !isFluidPattern(selectedPattern)) {
     flowTime = (flowTime + seconds) % (200 * Math.PI);
   }
   lastAnimation = now;
@@ -211,7 +211,7 @@ function stamp(stroke, point, direction, factor = 1) {
 }
 
 function enqueueStamp(stroke, point, direction, factor) {
-  if (selectedPattern === LAVA_PATTERN) {
+  if (isFluidPattern(selectedPattern)) {
     pending.push([stroke.mode, point, direction, stroke.radius, stroke.force * factor, stroke.ink]);
     return;
   }
@@ -273,7 +273,7 @@ canvas.addEventListener("pointerup", event => {
     if (Math.hypot(...finalStep) > 0.001) stamp(stroke, point, finalStep);
   }
   finishStroke();
-  if (playing && selectedPattern !== LAVA_PATTERN && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
+  if (playing && !isFluidPattern(selectedPattern) && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
     settling = { stroke, direction: stroke.direction, remaining: 12 };
     schedule();
   }
@@ -470,10 +470,11 @@ function startEngine() {
   try {
     engine = createEngine(canvas, resolution);
     history.length = 0;
-    const lavaChoice = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
-    lavaChoice.disabled = !engine.supportsLava;
-    lavaChoice.title = engine.supportsLava ? "" : "Lava requires compatible floating-point WebGL rendering.";
-    showPattern(engine.supportsLava ? LAVA_PATTERN : 1);
+    for (const choice of patternButtons.filter(button => isFluidPattern(Number(button.dataset.pattern)))) {
+      choice.disabled = !engine.supportsLava;
+      choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
+    }
+    showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
     engine.preset(selectedPattern, 17);
     render();
     schedule();

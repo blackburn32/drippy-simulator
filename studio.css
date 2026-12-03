@@ -89,6 +89,11 @@ input[type="color"]::-moz-color-swatch { border: 1px solid #ffffff40; border-rad
   background: #292d1e; border-color: #88984b; color: var(--accent);
 }
 .pattern-preview { width: 100%; max-width: 56px; height: 22px; border-radius: 4px; background: var(--background-ink); }
+.ribbons {
+  background: radial-gradient(ellipse at 93% 103%, var(--background-ink) 0 30%, transparent 33%),
+              repeating-linear-gradient(152deg, var(--ink-2) 0 15%, var(--ink-3) 17% 22%,
+                  var(--ink-4) 23% 31%, var(--ink-5) 32% 39%, var(--background-ink) 40% 49%);
+}
 .lava {
   background: radial-gradient(ellipse at 35% 104%, var(--ink-2) 0 24%, transparent 26%),
               radial-gradient(ellipse at 35% 65%, var(--ink-5) 0 12%, transparent 15%),
@@ -134,4 +139,7 @@ input[type="range"]:last-child { margin-bottom: 0; }
   .controls.controls section + section { border-top: 1px solid var(--line); border-left: 0; }
   .tool-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .pattern-grid button, .tool-grid button { font-size: .8125rem; }
+}
+@media (min-width: 781px), (max-width: 460px) {
+  .pattern-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

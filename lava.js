@@ -1,26 +1,28 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, refineShader, seedShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=9";
+} from "./lava-shaders.js?v=10";
 
 export const LAVA_PATTERN = 10;
+export const RIBBONS_PATTERN = 11;
+export const isFluidPattern = pattern => pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
 
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 192 : 144;
   const height = width * 3 / 4;
   const textureNames = ["a", "b", "c", "d", "e"];
-  const seed = compileProgram(seedShader, []);
+  const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
   const geometry = compileProgram(geometryShader, ["a", "b"]);
-  const forces = compileProgram(momentumShader, ["a", "b"]);
+  const forces = compileProgram(momentumShader, ["a", "b", "ribbons"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b"]);
   const project = compileProgram(projectShader, ["a", "b"]);
-  const transport = compileProgram(transportShader, ["a", "b", "c"]);
+  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons"]);
   const measure = compileProgram(volumeShader, ["a", "b"]);
   const reduce = compileProgram(sumShader, ["a"]);
-  const refine = compileProgram(refineShader, textureNames);
+  const refine = compileProgram(refineShader, [...textureNames, "ribbons"]);
   const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink"]);
-  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]"]);
+  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons"]);
 
   let current = state();
   let next = state();
@@ -39,6 +41,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let accumulator = 0;
   let waxAdded = false;
   let refineNext = false;
+  let ribbons = false;
 
   function framebuffer(textures) {
     const frame = gl.createFramebuffer();
@@ -79,6 +82,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
     gl.viewport(0, 0, size?.width ?? (target ? width : displayWidth), size?.height ?? (target ? height : displayHeight));
     gl.useProgram(program.handle);
+    if (program.uniforms.ribbons) gl.uniform1i(program.uniforms.ribbons, Number(ribbons));
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -94,8 +98,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     accumulator = 0;
   }
 
-  function reset() {
-    run(seed, current.all, []);
+  function reset(pattern) {
+    ribbons = pattern === RIBBONS_PATTERN;
+    run(seed, current.all, [], u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
     clearPressure();
     updateGoal();
     refineNext = false;
@@ -169,12 +174,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, saved.fields[i].frame);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     });
-    return saved;
+    return { state: saved, ribbons };
   }
 
   function restore(saved) {
     spare.push(current);
-    current = saved;
+    current = saved.state;
+    ribbons = saved.ribbons;
     clearPressure();
     updateGoal();
     refineNext = false;
@@ -183,7 +189,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   return {
     reset, advance, brush, snapshot, restore,
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
-    recycle: saved => spare.push(saved),
+    recycle: saved => spare.push(saved.state),
     render: colors => run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors)),
   };
 }
