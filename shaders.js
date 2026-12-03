@@ -1,4 +1,5 @@
-import { flowShader } from "./flow.js?v=2";
+import { flowShader } from "./flow.js?v=3";
+import { LAVA_BODY_COUNT, LAVA_PATTERN } from "./lava.js?v=3";
 
 export const vertexShader = `#version 300 es
 out vec2 uv;
@@ -98,15 +99,20 @@ void preset() {
   } else if (mode == 3) {
     float phase = (length(p - vec2(-0.13, 0.06)) + 0.011 * sin(25.0 * p.y) + 0.008 * sin(18.0 * p.x)) * 9.0;
     bands(phase, inkA, inkB);
-  } else {
+  } else if (mode == 4) {
     float tine = cos(tau * (p.x * 4.4 + 0.17 * sin(p.y * 7.0)));
     float phase = 8.0 * (p.y + 0.12 * tine + 0.09 * sin(p.x * 8.0));
     bands(phase, inkA, inkB);
+  } else {
+    float curve = 0.19 * sin(p.y * 5.0 - p.x * 2.0) + 0.068 * sin(p.y * 11.0 + p.x * 8.0);
+    float folds = (noise(p * 5.2 + 9.0) - 0.5) * 0.55 + (noise(p * 16.0 + 3.0) - 0.5) * 0.09;
+    float phase = 4.5 * (p.x + p.y * 0.31 + curve) + folds;
+    bands(phase + 0.11 * sin(10.0 * phase), inkA, inkB);
   }
 }
 
 void main() {
-  if (mode <= 4) {
+  if (mode <= 4 || mode == ${LAVA_PATTERN}) {
     preset();
     return;
   }
@@ -125,6 +131,7 @@ void main() {
     sampleInk(point + source / scale, inkA, inkB);
     vec4 a, b;
     pigment(selectedInk, a, b);
+    b.g = 1.0;
     float coverage = 1.0 - smoothstep(dropRadius - 0.001, dropRadius + 0.001, distanceFromBrush);
     inkA = mix(inkA, a, coverage);
     inkB = mix(inkB, b, coverage);
@@ -164,14 +171,36 @@ out vec4 color;
 uniform sampler2D previousA;
 uniform sampler2D previousB;
 uniform vec3 palette[6];
+uniform bool lava;
+uniform vec4 bodies[${LAVA_BODY_COUNT}];
 ${flowShader}
+
+vec3 lavaColor(vec3 ink, float painted) {
+  vec2 p = (uv - 0.5) * vec2(4.0 / 3.0, 1.0);
+  float field = 0.0;
+  for (int i = 0; i < ${LAVA_BODY_COUNT}; i++) {
+    vec2 d = (p - bodies[i].xy) / max(bodies[i].zw, vec2(0.0001));
+    float distanceSquared = dot(d, d);
+    field += 1.0 / max(0.04, distanceSquared * distanceSquared);
+  }
+  // Nearby bodies share a single contour. It narrows and splits as they move apart.
+  float edge = clamp(fwidth(field), 0.01, 0.16);
+  float wax = smoothstep(1.0 - edge, 1.0 + edge, field);
+  float glow = smoothstep(0.13, 1.0, field);
+  float face = smoothstep(1.0, 2.8, field);
+  vec3 bath = palette[5] * (0.61 + 0.32 * (1.0 - dot(p, p))) + ink * (0.018 + 0.032 * glow);
+  vec3 litWax = ink * (0.72 + 0.28 * face) + mix(palette[3], palette[4], 0.5) * (0.055 + 0.14 * (1.0 - face));
+  return mix(bath, mix(litWax, ink, painted), max(wax, painted));
+}
 
 void main() {
   vec2 source = flowPoint(uv);
   vec4 a = texture(previousA, source);
-  float b = texture(previousB, source).r;
-  float total = dot(a, vec4(1.0)) + b;
+  vec2 b = texture(previousB, source).rg;
+  float total = dot(a, vec4(1.0)) + b.r;
   vec3 ink = palette[0] * a.x + palette[1] * a.y + palette[2] * a.z + palette[3] * a.w
-           + palette[4] * b + palette[5] * max(0.0, 1.0 - total);
-  color = vec4(pow(clamp(ink / max(1.0, total), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+           + palette[4] * b.r + palette[5] * max(0.0, 1.0 - total);
+  ink /= max(1.0, total);
+  if (lava) ink = lavaColor(ink, b.g);
+  color = vec4(pow(clamp(ink, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;

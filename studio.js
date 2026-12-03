@@ -1,5 +1,6 @@
-import { createEngine } from "./engine.js?v=2";
-import { flowPoint } from "./flow.js?v=2";
+import { createEngine } from "./engine.js?v=3";
+import { flowPoint } from "./flow.js?v=3";
+import { LAVA_PATTERN } from "./lava.js?v=3";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -41,7 +42,7 @@ let colors = [...themes[0]];
 let pigmentColors;
 let selectedInk = 0;
 let selectedTool = "swirl";
-let selectedPattern = 1;
+let selectedPattern = LAVA_PATTERN;
 let theme = 0;
 let engine;
 let activeStroke;
@@ -136,7 +137,7 @@ function flush() {
 }
 
 function render() {
-  engine.render(pigmentColors, flowTime, flowAmount);
+  engine.render(pigmentColors, flowTime, flowAmount, selectedPattern);
 }
 
 function animate(now) {
@@ -146,7 +147,10 @@ function animate(now) {
     schedule();
     return;
   }
-  if (playing && flowAmount && lastAnimation) flowTime = (flowTime + Math.min(elapsed, 55) * 0.001) % (200 * Math.PI);
+  if (playing && flowAmount && lastAnimation) {
+    const speed = selectedPattern === LAVA_PATTERN ? 0.25 + 1.1 * flowAmount : 1;
+    flowTime = (flowTime + Math.min(elapsed, 55) * 0.001 * speed) % (200 * Math.PI);
+  }
   lastAnimation = now;
   if (settling) {
     const { stroke, direction, remaining } = settling;
@@ -448,8 +452,8 @@ function startEngine() {
   try {
     engine = createEngine(canvas, resolution);
     history.length = 0;
-    showPattern(1);
-    engine.preset(1, 17);
+    showPattern(LAVA_PATTERN);
+    engine.preset(LAVA_PATTERN, 17);
     render();
     schedule();
     exportButton.disabled = false;

@@ -1,4 +1,5 @@
-import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=2";
+import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=3";
+import { LAVA_BODY_COUNT, LAVA_PATTERN, updateLavaBodies } from "./lava.js?v=3";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -11,7 +12,10 @@ export function createEngine(canvas, width) {
   const attachments = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1];
   const vertex = compile(gl.VERTEX_SHADER, vertexShader);
   const pigment = program(pigmentShader, ["previousA", "previousB", "scale", "point", "direction", "radius", "strength", "seed", "selectedInk", "mode"]);
-  const display = program(displayShader, ["previousA", "previousB", "palette[0]", "flowTime", "flowAmount"]);
+  const display = program(displayShader, [
+    "previousA", "previousB", "palette[0]", "flowTime", "flowAmount", "lava", "bodies[0]",
+  ]);
+  const bodies = new Float32Array(LAVA_BODY_COUNT * 4);
   gl.deleteShader(vertex);
   gl.viewport(0, 0, width, height);
 
@@ -122,13 +126,19 @@ export function createEngine(canvas, width) {
     copy(scratch, current, x, y, right, top);
   }
 
-  function render(colors, time, amount) {
+  function render(colors, time, amount, pattern) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     bindTextures(current.textures);
     gl.useProgram(display.handle);
     gl.uniform3fv(display.uniforms["palette[0]"], colors);
     gl.uniform1f(display.uniforms.flowTime, time);
     gl.uniform1f(display.uniforms.flowAmount, amount);
+    const lava = pattern === LAVA_PATTERN;
+    gl.uniform1i(display.uniforms.lava, Number(lava));
+    if (lava) {
+      updateLavaBodies(bodies, time);
+      gl.uniform4fv(display.uniforms["bodies[0]"], bodies);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

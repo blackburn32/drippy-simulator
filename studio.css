@@ -89,6 +89,12 @@ input[type="color"]::-moz-color-swatch { border: 1px solid #ffffff40; border-rad
   background: #292d1e; border-color: #88984b; color: var(--accent);
 }
 .pattern-preview { width: 100%; max-width: 56px; height: 22px; border-radius: 4px; background: var(--background-ink); }
+.lava {
+  background: radial-gradient(ellipse at 35% 104%, var(--ink-2) 0 24%, transparent 26%),
+              radial-gradient(ellipse at 35% 65%, var(--ink-5) 0 12%, transparent 15%),
+              radial-gradient(ellipse at 68% 27%, var(--ink-3) 0 15%, transparent 18%),
+              var(--background-ink);
+}
 .veins { background: repeating-linear-gradient(153deg, var(--ink-1) 0 12%, var(--ink-2) 17% 24%, var(--ink-3) 25% 36%, var(--ink-5) 37% 48%); }
 .pools { background: radial-gradient(circle at 23% 32%, var(--ink-2) 0 15%, transparent 17%), radial-gradient(circle at 71% 74%, var(--ink-4) 0 24%, transparent 26%), var(--background-ink); }
 .rings { background: repeating-radial-gradient(circle at 40% 55%, var(--ink-4) 0 3px, var(--ink-3) 3px 6px, var(--ink-1) 6px 9px, var(--ink-2) 9px 12px); }
@@ -126,6 +132,6 @@ input[type="range"]:last-child { margin-bottom: 0; }
   .header-actions .button { padding: 0 9px; }
   .controls { display: flex; flex-direction: column; }
   .controls.controls section + section { border-top: 1px solid var(--line); border-left: 0; }
-  .pattern-grid, .tool-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tool-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .pattern-grid button, .tool-grid button { font-size: .8125rem; }
 }
