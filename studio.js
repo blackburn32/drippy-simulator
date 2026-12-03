@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=4";
+import { createEngine } from "./engine.js?v=5";
 import { flowPoint } from "./flow.js?v=3";
-import { LAVA_PATTERN } from "./lava.js?v=4";
+import { LAVA_PATTERN } from "./lava.js?v=5";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -472,7 +472,7 @@ function startEngine() {
     history.length = 0;
     const lavaChoice = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
     lavaChoice.disabled = !engine.supportsLava;
-    lavaChoice.title = engine.supportsLava ? "" : "This browser's graphics driver lacks floating-point rendering.";
+    lavaChoice.title = engine.supportsLava ? "" : "Lava requires compatible floating-point WebGL rendering.";
     showPattern(engine.supportsLava ? LAVA_PATTERN : 1);
     engine.preset(selectedPattern, 17);
     render();

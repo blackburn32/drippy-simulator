@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=4";
-import { createLava, LAVA_PATTERN } from "./lava.js?v=4";
+import { createLava, LAVA_PATTERN } from "./lava.js?v=5";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -13,7 +13,14 @@ export function createEngine(canvas, width) {
   const vertex = compile(gl.VERTEX_SHADER, vertexShader);
   const pigment = program(pigmentShader, ["previousA", "previousB", "scale", "point", "direction", "radius", "strength", "seed", "selectedInk", "mode"]);
   const display = program(displayShader, ["previousA", "previousB", "palette[0]", "flowTime", "flowAmount"]);
-  const lava = gl.getExtension("EXT_color_buffer_float") ? createLava(gl, program, width, height) : null;
+  let lava;
+  if (gl.getExtension("EXT_color_buffer_float")) {
+    try {
+      lava = createLava(gl, program, width, height);
+    } catch (error) {
+      console.warn("The floating-point lava simulation could not start.", error);
+    }
+  }
   let usingLava = false;
   gl.deleteShader(vertex);
   gl.viewport(0, 0, width, height);

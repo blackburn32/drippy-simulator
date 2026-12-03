@@ -136,16 +136,20 @@ Ink flux(vec2 cell, vec2 axis) {
   }
   float speed = dot(sampleAt(c, cell).xy, axis);
   Ink left = at(cell), right = at(cell + axis);
-  Ink upwind = speed >= 0.0 ? left : right;
+  Ink upwind = left, across = right;
+  if (speed < 0.0) {
+    upwind = right;
+    across = left;
+  }
   Ink outside = at(speed >= 0.0 ? cell - axis : cell + 2.0 * axis);
-  Ink across = speed >= 0.0 ? right : left;
   float correction = 0.5 * (1.0 - abs(speed));
   vec4 first = speed * (upwind.a + correction * minmod(upwind.a - outside.a, across.a - upwind.a));
   float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
   float concentration = 0.5 * (phase(left.a, left.b) + phase(right.a, right.b));
   vec2 normal = 0.5 * (sampleAt(d, cell).xy + sampleAt(d, cell + axis).xy);
   float compression = 0.18 * concentration * (1.0 - concentration) * dot(normal, axis);
-  Ink material = compression >= 0.0 ? left : right;
+  Ink material = left;
+  if (compression < 0.0) material = right;
   float amount = compression / max(0.015, phase(material.a, material.b));
   return Ink(first + amount * material.a, fifth + amount * material.b);
 }
