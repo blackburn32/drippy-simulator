@@ -17,6 +17,7 @@
         <div><h1>Drippy<span>Sim</span></h1><p>Liquid marbling studio</p></div>
       </div>
       <div class="header-actions">
+        <button id="motion" type="button" class="button secondary" disabled><canvas data-icon="pause" aria-hidden="true"></canvas><span>Pause</span></button>
         <button id="undo" type="button" class="button secondary" disabled><canvas data-icon="undo" aria-hidden="true"></canvas>Undo</button>
         <button id="export" type="button" class="button primary" disabled><canvas data-icon="download" aria-hidden="true"></canvas>Export PNG</button>
       </div>
@@ -69,11 +70,13 @@
           </div>
         </section>
         <section class="brush-controls" aria-labelledby="brush-title">
-          <header class="section-header"><h2 id="brush-title">Brush settings</h2></header>
+          <header class="section-header"><h2 id="brush-title">Brush &amp; flow</h2></header>
           <label for="size">Size <output id="size-value" for="size">38%</output></label>
           <input id="size" type="range" min="5" max="100" value="38">
           <label for="strength">Strength <output id="strength-value" for="strength">58%</output></label>
           <input id="strength" type="range" min="5" max="100" value="58">
+          <label for="flow">Flow <output id="flow-value" for="flow">65%</output></label>
+          <input id="flow" type="range" min="0" max="100" value="65">
         </section>
       </aside>
     </main>

@@ -1,4 +1,5 @@
 import { createEngine } from "./engine.js";
+import { flowPoint } from "./flow.js";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -18,6 +19,7 @@ const tools = {
 const canvas = document.querySelector("#marble");
 const exportButton = document.querySelector("#export");
 const undoButton = document.querySelector("#undo");
+const motionButton = document.querySelector("#motion");
 const inkInput = document.querySelector("#ink-color");
 const backgroundInput = document.querySelector("#background");
 const help = document.querySelector("#canvas-help");
@@ -28,6 +30,7 @@ const toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
 const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
 const size = document.querySelector("#size");
 const strength = document.querySelector("#strength");
+const flow = document.querySelector("#flow");
 const palette = document.querySelector("#palette");
 const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
@@ -44,6 +47,10 @@ let engine;
 let activeStroke;
 let settling;
 let frame = 0;
+let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+let flowTime = 0;
+let flowAmount = Number(flow.value) / 100;
+let lastAnimation = 0;
 let cursorPoint;
 let keyboardPoint = [0.5, 0.5];
 const pending = [];
@@ -109,7 +116,7 @@ function undo() {
   const previous = history.pop();
   engine.restore(previous.image);
   showPattern(previous.pattern);
-  engine.render(pigmentColors);
+  render();
   undoButton.disabled = !history.length;
   notice.textContent = "Undid last artwork change.";
 }
@@ -124,19 +131,31 @@ function flush() {
   if (!engine) return;
   for (const stamp of pending) engine.brush(...stamp);
   pending.length = 0;
-  engine.render(pigmentColors);
+  render();
+  if ((playing && flowAmount) || settling) schedule();
 }
 
-function animate() {
+function render() {
+  engine.render(pigmentColors, flowTime, flowAmount);
+}
+
+function animate(now) {
+  frame = 0;
+  const elapsed = now - lastAnimation;
+  if ((playing || settling) && elapsed < (lowPower ? 40 : 30) && !pending.length) {
+    schedule();
+    return;
+  }
+  if (playing && flowAmount && lastAnimation) flowTime = (flowTime + Math.min(elapsed, 55) * 0.001) % (200 * Math.PI);
+  lastAnimation = now;
   if (settling) {
     const { stroke, direction, remaining } = settling;
-    const travel = remaining * 0.14;
+    const travel = (1 - remaining / 12) * 1.8;
     const point = [stroke.last[0] + direction[0] * 0.75 * travel, stroke.last[1] + direction[1] * travel];
-    pending.push([stroke.mode, point, direction, stroke.radius, stroke.force * remaining * 0.11, stroke.ink]);
+    enqueueStamp(stroke, point, direction, 0.26 * (remaining / 12) ** 2);
     if (--settling.remaining === 0) settling = undefined;
   }
   flush();
-  if (settling) schedule();
 }
 
 function settings() {
@@ -169,8 +188,15 @@ function stamp(stroke, point, direction, factor = 1) {
     saveArtwork();
     stroke.saved = true;
   }
-  pending.push([stroke.mode, point, direction, stroke.radius, stroke.force * factor, stroke.ink]);
+  enqueueStamp(stroke, point, direction, factor);
   schedule();
+}
+
+function enqueueStamp(stroke, point, direction, factor) {
+  const material = flowPoint(point, flowTime, flowAmount);
+  const trail = flowPoint([point[0] - direction[0] * 3 / 4, point[1] - direction[1]], flowTime, flowAmount);
+  const motion = [(material[0] - trail[0]) * 4 / 3, material[1] - trail[1]];
+  pending.push([stroke.mode, material, motion, stroke.radius, stroke.force * factor, stroke.ink]);
 }
 
 function continueStroke(point) {
@@ -225,8 +251,8 @@ canvas.addEventListener("pointerup", event => {
     if (Math.hypot(...finalStep) > 0.001) stamp(stroke, point, finalStep);
   }
   finishStroke();
-  if (stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
-    settling = { stroke, direction: stroke.direction, remaining: 3 };
+  if (playing && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
+    settling = { stroke, direction: stroke.direction, remaining: 12 };
     schedule();
   }
 });
@@ -281,11 +307,16 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
   notice.textContent = `${button.textContent.trim()} pattern loaded.`;
 }));
 
-for (const control of [size, strength]) {
+for (const control of [size, strength, flow]) {
   const update = () => {
     const fill = (Number(control.value) - Number(control.min)) / (Number(control.max) - Number(control.min));
     control.style.setProperty("--value", `${fill * 100}%`);
     document.querySelector(`#${control.id}-value`).value = `${control.value}%`;
+    if (control === flow) {
+      flowAmount = Number(flow.value) / 100;
+      lastAnimation = 0;
+      schedule();
+    }
     if (cursorPoint && !cursor.hidden) positionCursor(cursorPoint);
   };
   control.addEventListener("input", update);
@@ -308,6 +339,23 @@ document.querySelector("#shuffle").addEventListener("click", () => {
 });
 toolButtons.forEach(button => button.addEventListener("click", () => selectTool(button.dataset.tool)));
 undoButton.addEventListener("click", undo);
+
+function showMotion() {
+  motionButton.querySelector("span").textContent = playing ? "Pause" : "Play";
+  motionButton.querySelector("canvas").dataset.icon = playing ? "pause" : "play";
+  paintIcons();
+}
+
+motionButton.addEventListener("click", () => {
+  if (!engine) return;
+  playing = !playing;
+  settling = undefined;
+  lastAnimation = 0;
+  showMotion();
+  flush();
+  notice.textContent = playing ? "Liquid motion playing." : "Liquid motion paused.";
+});
+
 document.addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z"
     && !event.target.closest?.("input, textarea, [contenteditable]")) {
@@ -347,6 +395,13 @@ function paintIcons() {
     ctx.lineJoin = "round";
     ctx.beginPath();
     switch (icon.dataset.icon) {
+      case "pause":
+        ctx.moveTo(9, 5); ctx.lineTo(9, 19);
+        ctx.moveTo(15, 5); ctx.lineTo(15, 19);
+        break;
+      case "play":
+        ctx.moveTo(8, 5); ctx.lineTo(18, 12); ctx.lineTo(8, 19); ctx.closePath();
+        break;
       case "drop":
         ctx.moveTo(12, 2.7);
         ctx.bezierCurveTo(8, 7.8, 5.5, 10.5, 5.5, 14.3);
@@ -395,8 +450,10 @@ function startEngine() {
     history.length = 0;
     showPattern(1);
     engine.preset(1, 17);
-    engine.render(pigmentColors);
+    render();
+    schedule();
     exportButton.disabled = false;
+    motionButton.disabled = false;
     undoButton.disabled = true;
     error.hidden = true;
     document.querySelector("#dimensions").textContent = `${canvas.width} × ${canvas.height}`;
@@ -413,7 +470,9 @@ canvas.addEventListener("webglcontextlost", event => {
   settling = undefined;
   pending.length = 0;
   engine = undefined;
-  exportButton.disabled = undoButton.disabled = true;
+  if (frame) cancelAnimationFrame(frame);
+  frame = lastAnimation = 0;
+  exportButton.disabled = undoButton.disabled = motionButton.disabled = true;
   cursor.hidden = true;
   error.textContent = "Graphics connection lost. The canvas will restart when it reconnects.";
   error.hidden = false;
@@ -422,4 +481,5 @@ canvas.addEventListener("webglcontextrestored", startEngine);
 
 updatePalette();
 selectTool(selectedTool);
+showMotion();
 startEngine();

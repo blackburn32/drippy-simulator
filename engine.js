@@ -11,7 +11,7 @@ export function createEngine(canvas, width) {
   const attachments = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1];
   const vertex = compile(gl.VERTEX_SHADER, vertexShader);
   const pigment = program(pigmentShader, ["previousA", "previousB", "scale", "point", "direction", "radius", "strength", "seed", "selectedInk", "mode"]);
-  const display = program(displayShader, ["previousA", "previousB", "palette[0]"]);
+  const display = program(displayShader, ["previousA", "previousB", "palette[0]", "flowTime", "flowAmount"]);
   gl.deleteShader(vertex);
   gl.viewport(0, 0, width, height);
 
@@ -122,11 +122,13 @@ export function createEngine(canvas, width) {
     copy(scratch, current, x, y, right, top);
   }
 
-  function render(colors) {
+  function render(colors, time, amount) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     bindTextures(current.textures);
     gl.useProgram(display.handle);
     gl.uniform3fv(display.uniforms["palette[0]"], colors);
+    gl.uniform1f(display.uniforms.flowTime, time);
+    gl.uniform1f(display.uniforms.flowAmount, amount);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

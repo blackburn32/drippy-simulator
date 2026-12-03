@@ -1,3 +1,5 @@
+import { flowShader } from "./flow.js";
+
 export const vertexShader = `#version 300 es
 out vec2 uv;
 void main() {
@@ -162,10 +164,12 @@ out vec4 color;
 uniform sampler2D previousA;
 uniform sampler2D previousB;
 uniform vec3 palette[6];
+${flowShader}
 
 void main() {
-  vec4 a = texture(previousA, uv);
-  float b = texture(previousB, uv).r;
+  vec2 source = flowPoint(uv);
+  vec4 a = texture(previousA, source);
+  float b = texture(previousB, source).r;
   float total = dot(a, vec4(1.0)) + b;
   vec3 ink = palette[0] * a.x + palette[1] * a.y + palette[2] * a.z + palette[3] * a.w
            + palette[4] * b + palette[5] * max(0.0, 1.0 - total);
