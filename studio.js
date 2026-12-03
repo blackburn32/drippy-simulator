@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=11";
+import { createEngine } from "./engine.js?v=12";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=11";
+import { isFluidPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=12";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -21,7 +21,7 @@ const lavaHelp = {
   smudge: "Drag to pull the liquid in the direction of your stroke.",
   swirl: "Drag to stir the wax and the surrounding liquid.",
   comb: "Drag to pull parallel currents through the liquid.",
-  blend: "Brush where colored wax meets to mix the pigments.",
+  blend: "Brush where colors meet to mix them. Raise Color mixing for a lasting blend.",
 };
 
 const canvas = document.querySelector("#marble");

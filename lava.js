@@ -1,13 +1,13 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
-  projectShader, refineShader, seedShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=11";
+  projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
+} from "./lava-shaders.js?v=12";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
 export const isFluidPattern = pattern => pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
 export const liquidDefaults = {
-  [LAVA_PATTERN]: { viscosity: 61, mixing: 50, tension: 68, buoyancy: 50 },
+  [LAVA_PATTERN]: { viscosity: 61, mixing: 12, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
 };
 
@@ -16,12 +16,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const height = width * 3 / 4;
   const textureNames = ["a", "b", "c", "d", "e"];
   const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
-  const geometry = compileProgram(geometryShader, ["a", "b"]);
-  const forces = compileProgram(momentumShader, ["a", "b", "ribbons", "liquid"]);
+  const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
+  const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b"]);
   const project = compileProgram(projectShader, ["a", "b"]);
   const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
+  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "separation"]);
   const measure = compileProgram(volumeShader, ["a", "b"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "ribbons"]);
@@ -33,6 +34,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let pressureFront = field();
   let pressureBack = field();
   const interfaceField = field();
+  const colorStressField = field();
+  const interfaceFrame = framebuffer([interfaceField.texture, colorStressField.texture]);
   const provisionalVelocity = field();
   const divergenceField = field();
   const volumeLayers = [field()];
@@ -46,12 +49,16 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let waxAdded = false;
   let refineNext = false;
   let ribbons = false;
+  let separation = 0;
   const liquid = new Float32Array(4);
   configure(liquidDefaults[LAVA_PATTERN]);
 
   function configure({ viscosity, mixing, tension, buoyancy }) {
     // Keep explicit diffusion within the grid solver's stable range.
-    liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), 0.0011 * mixing, 0.0038 * tension, 0.02 * buoyancy]);
+    const miscibility = Math.min(1, mixing / 65);
+    separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
+    const diffusion = 0.0011 * mixing * (1 - 0.91 * separation);
+    liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
   }
 
   function framebuffer(textures) {
@@ -95,6 +102,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     gl.useProgram(program.handle);
     if (program.uniforms.ribbons) gl.uniform1i(program.uniforms.ribbons, Number(ribbons));
     if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
+    if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -139,8 +147,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (waxAdded) updateGoal();
     const [inkA, inkB, velocity] = current.fields;
     const projected = next.fields[2];
-    run(geometry, interfaceField.frame, [inkA, inkB]);
-    run(forces, provisionalVelocity.frame, [velocity, interfaceField]);
+    run(geometry, interfaceFrame, [inkA, inkB]);
+    run(forces, provisionalVelocity.frame, [velocity, interfaceField, colorStressField]);
     run(divergence, divergenceField.frame, [provisionalVelocity]);
     for (let i = 0; i < 18; i++) {
       run(pressure, pressureBack.frame, [pressureFront, divergenceField]);
@@ -149,6 +157,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     run(project, projected.frame, [provisionalVelocity, pressureFront]);
     run(transport, next.ink, [inkA, inkB, projected]);
     [current, next] = [next, current];
+    if (separation > 0) {
+      run(separateColors, next.all, current.fields);
+      [current, next] = [next, current];
+    }
     if (refineNext) {
       const volume = measureVolume();
       run(refine, next.all, [current.fields[0], current.fields[1], volume, waxGoal, current.fields[2]]);

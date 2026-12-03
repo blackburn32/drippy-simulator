@@ -6,6 +6,7 @@ in vec2 uv;
 uniform sampler2D a, b, c, d, e;
 uniform bool ribbons;
 uniform vec4 liquid;
+uniform float separation;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -79,11 +80,53 @@ void main() {
 }`;
 
 export const geometryShader = `${header}
-out vec4 geometry;
+layout(location = 0) out vec4 geometry;
+layout(location = 1) out vec4 colorStress;
+
+struct Composition { vec4 first; float fifth; float volume; };
+Composition composition(vec2 cell) {
+  vec4 first = sampleAt(a, cell);
+  float fifth = sampleAt(b, cell).r;
+  float volume = phase(first, fifth);
+  float scale = 1.0 / max(0.001, volume);
+  return Composition(first * scale, fifth * scale, volume);
+}
+
+float slope(float first, float second, float firstVolume, float secondVolume) {
+  return (second - first) * min(firstVolume, secondVolume);
+}
+
+// Tangential stress at a color boundary. At the clear bath all relative
+// gradients vanish, leaving the separate wax/bath interface force in charge.
+vec3 tangentialStress(vec2 gradient) {
+  vec2 tangent = vec2(-gradient.y, gradient.x);
+  return vec3(tangent.x * tangent.x, tangent.x * tangent.y, tangent.y * tangent.y)
+      * inversesqrt(dot(gradient, gradient) + 0.0012);
+}
+
 void main() {
-  vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
+  Composition center = composition(vec2(0));
+  Composition left = composition(-east), right = composition(east);
+  Composition bottom = composition(-north), top = composition(north);
+  vec2 gradient = vec2(right.volume - left.volume, top.volume - bottom.volume);
   vec2 normal = gradient * inversesqrt(dot(gradient, gradient) + 0.0012);
-  geometry = vec4(normal, wax(vec2(0)), 0);
+  geometry = vec4(normal, center.volume, 0);
+  colorStress = vec4(0);
+  if (separation > 0.0) {
+    for (int i = 0; i < 4; i++) {
+      float dx = slope(left.first[i], center.first[i], left.volume, center.volume)
+               + slope(center.first[i], right.first[i], center.volume, right.volume);
+      float dy = slope(bottom.first[i], center.first[i], bottom.volume, center.volume)
+               + slope(center.first[i], top.first[i], center.volume, top.volume);
+      colorStress.xyz += tangentialStress(0.5 * vec2(dx, dy));
+    }
+    float dx = slope(left.fifth, center.fifth, left.volume, center.volume)
+             + slope(center.fifth, right.fifth, center.volume, right.volume);
+    float dy = slope(bottom.fifth, center.fifth, bottom.volume, center.volume)
+             + slope(center.fifth, top.fifth, center.volume, top.volume);
+    colorStress.xyz += tangentialStress(0.5 * vec2(dx, dy));
+    colorStress.xyz *= 0.5; // Each pair of pigments contributes from both sides.
+  }
 }`;
 
 export const momentumShader = `${header}
@@ -95,6 +138,16 @@ float curvature(vec2 cell) {
   vec2 changeX = sampleAt(b, cell + east).xy - sampleAt(b, cell - east).xy;
   vec2 changeY = sampleAt(b, cell + north).xy - sampleAt(b, cell - north).xy;
   return clamp(-0.5 * dot(tangent, tangent.x * changeX + tangent.y * changeY), -0.35, 0.35);
+}
+
+vec2 colorCapillaryForce() {
+  vec3 here = texture(c, uv).xyz;
+  vec3 left = sampleAt(c, -east).xyz, right = sampleAt(c, east).xyz;
+  vec3 bottom = sampleAt(c, -north).xyz, top = sampleAt(c, north).xyz;
+  float corner = sampleAt(c, east + north).y;
+  float transverseX = top.y - bottom.y + corner - sampleAt(c, east - north).y;
+  float transverseY = right.y - left.y + corner - sampleAt(c, north - east).y;
+  return vec2(right.x - here.x, top.z - here.z) + 0.25 * vec2(transverseX, transverseY);
 }
 
 void main() {
@@ -111,6 +164,9 @@ void main() {
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
   v += liquid.z * faceCurvature * (f.yz - f.x);
+  if (separation > 0.0) {
+    v += clamp(colorCapillaryForce(), vec2(-0.16), vec2(0.16)) * (0.64 * liquid.z * separation);
+  }
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-23.0 * (uv.x - 0.55) * (uv.x - 0.55));
   float roomTemperature = 1.0 - uv.y;
@@ -225,6 +281,45 @@ void main() {
   float cap = max(1.0, phase(mass, fifth));
   pigmentA = mass / cap;
   pigmentB = vec4(fifth / cap, 0, 0, 0);
+}`;
+
+export const separateColorsShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+
+struct Ink { vec4 first; float fifth; };
+Ink inkAt(vec2 cell) { return Ink(sampleAt(a, cell), sampleAt(b, cell).r); }
+
+// Swap equal amounts through a shared face, sending each pigment toward its
+// own phase. The per-face budget keeps the update nonnegative without clipping.
+Ink exchange(Ink left, Ink right) {
+  float leftVolume = phase(left.first, left.fifth);
+  float rightVolume = phase(right.first, right.fifth);
+  if (min(leftVolume, rightVolume) < 0.001) return Ink(vec4(0), 0.0);
+  vec4 preference = right.first / rightVolume - left.first / leftVolume;
+  float preferenceFifth = right.fifth / rightVolume - left.fifth / leftVolume;
+  vec4 fromLeft = left.first * smoothstep(vec4(0.006), vec4(0.19), preference);
+  vec4 fromRight = right.first * smoothstep(vec4(0.006), vec4(0.19), -preference);
+  float fifthLeft = left.fifth * smoothstep(0.006, 0.19, preferenceFifth);
+  float fifthRight = right.fifth * smoothstep(0.006, 0.19, -preferenceFifth);
+  float totalLeft = phase(fromLeft, fifthLeft);
+  float totalRight = phase(fromRight, fifthRight);
+  float exchangeable = min(totalLeft, totalRight);
+  if (exchangeable < 0.00001) return Ink(vec4(0), 0.0);
+  float amount = 0.22 * separation * exchangeable;
+  float leftScale = amount / totalLeft;
+  float rightScale = amount / totalRight;
+  return Ink(leftScale * fromLeft - rightScale * fromRight, leftScale * fifthLeft - rightScale * fifthRight);
+}
+
+void main() {
+  Ink center = inkAt(vec2(0));
+  Ink left = exchange(inkAt(-east), center), right = exchange(center, inkAt(east));
+  Ink bottom = exchange(inkAt(-north), center), top = exchange(center, inkAt(north));
+  pigmentA = center.first + left.first - right.first + bottom.first - top.first;
+  pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, 0, 0, 0);
+  velocity = texture(c, uv);
 }`;
 
 export const volumeShader = `${header}
