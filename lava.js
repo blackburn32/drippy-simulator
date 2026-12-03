@@ -1,7 +1,7 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, seedShader, transportShader, waxDisplayShader,
-} from "./lava-shaders.js?v=5";
+} from "./lava-shaders.js?v=6";
 
 export const LAVA_PATTERN = 10;
 
@@ -94,7 +94,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     run(geometry, interfaceField.frame, [inkA, inkB]);
     run(forces, provisionalVelocity.frame, [velocity, interfaceField]);
     run(divergence, divergenceField.frame, [provisionalVelocity]);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 18; i++) {
       run(pressure, pressureBack.frame, [pressureFront, divergenceField]);
       [pressureFront, pressureBack] = [pressureBack, pressureFront];
     }

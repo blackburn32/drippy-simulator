@@ -52,9 +52,11 @@ export const momentumShader = `${header}
 out vec4 momentum;
 
 float curvature(vec2 cell) {
+  vec2 normal = sampleAt(b, cell).xy;
+  vec2 tangent = vec2(-normal.y, normal.x) * inversesqrt(dot(normal, normal) + 0.01);
   vec2 changeX = sampleAt(b, cell + east).xy - sampleAt(b, cell - east).xy;
   vec2 changeY = sampleAt(b, cell + north).xy - sampleAt(b, cell - north).xy;
-  return -0.5 * (changeX.x + changeY.y);
+  return clamp(-0.5 * dot(tangent, tangent.x * changeX + tangent.y * changeY), -0.35, 0.35);
 }
 
 void main() {
@@ -66,11 +68,11 @@ void main() {
   vec2 v = texture(a, uv - center * pixel()).xy;
   vec3 laplacian = left + right + bottom + top - 4.0 * state;
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
-  v += mix(0.065, 0.13, f.x) * laplacian.xy;
+  v += mix(0.105, 0.185, f.x) * laplacian.xy;
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  v += 0.12 * faceCurvature * (f.yz - f.x);
+  v += 0.085 * faceCurvature * (f.yz - f.x);
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-36.0 * (uv.x - 0.62) * (uv.x - 0.62));
   float roomTemperature = 1.0 - uv.y + 0.13 * heater * (1.0 - uv.y);
@@ -78,7 +80,7 @@ void main() {
   heat = mix(heat, 1.0, (1.0 - smoothstep(0.0, 0.10, uv.y)) * 0.19);
   heat = mix(heat, 0.0, smoothstep(0.90, 1.0, uv.y) * 0.19);
   float verticalWax = 0.5 * (f.x + f.z);
-  v.y += 0.030 * verticalWax * (0.5 * (heat + top.z) - 0.48);
+  v.y += 0.025 * verticalWax * (0.5 * (heat + top.z) - 0.48);
 
   v *= 0.994;
   v = clamp(v, vec2(-0.39), vec2(0.39));
@@ -147,11 +149,13 @@ Ink flux(vec2 cell, vec2 axis) {
   float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
   float concentration = 0.5 * (phase(left.a, left.b) + phase(right.a, right.b));
   vec2 normal = 0.5 * (sampleAt(d, cell).xy + sampleAt(d, cell + axis).xy);
-  float compression = 0.18 * concentration * (1.0 - concentration) * dot(normal, axis);
+  float compression = 0.059 * concentration * (1.0 - concentration) * dot(normal, axis);
   Ink material = left;
   if (compression < 0.0) material = right;
   float amount = compression / max(0.015, phase(material.a, material.b));
-  return Ink(first + amount * material.a, fifth + amount * material.b);
+  // A small diffusion balances compression across the resolved interface.
+  return Ink(first + amount * material.a - 0.080 * (right.a - left.a),
+             fifth + amount * material.b - 0.080 * (right.b - left.b));
 }
 
 void main() {
