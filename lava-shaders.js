@@ -1,7 +1,7 @@
 const header = `#version 300 es
 precision highp float;
 in vec2 uv;
-uniform sampler2D a, b, c, d;
+uniform sampler2D a, b, c, d, e;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -45,7 +45,7 @@ out vec4 geometry;
 void main() {
   vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
   vec2 normal = gradient * inversesqrt(dot(gradient, gradient) + 0.0012);
-  geometry = vec4(normal, wax(vec2(0)), length(gradient));
+  geometry = vec4(normal, wax(vec2(0)), 0);
 }`;
 
 export const momentumShader = `${header}
@@ -85,7 +85,7 @@ void main() {
   float faceHeat = 0.5 * (heat + top.z);
   // Subtract the hydrostatic baseline. The heater and cooled walls then
   // drive circulation in the bath as well as changing the wax buoyancy.
-  v.y += 0.016 * (faceHeat - roomTemperature) + 0.012 * verticalWax * (faceHeat - 0.48);
+  v.y += 0.009 * (faceHeat - roomTemperature) + 0.012 * verticalWax * (faceHeat - 0.48);
 
   v *= 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
@@ -152,16 +152,7 @@ Ink flux(vec2 cell, vec2 axis) {
   float correction = 0.5 * (1.0 - abs(speed));
   vec4 first = speed * (upwind.a + correction * minmod(upwind.a - outside.a, across.a - upwind.a));
   float fifth = speed * (upwind.b + correction * minmod(upwind.b - outside.b, across.b - upwind.b));
-  float concentration = 0.5 * (phase(left.a, left.b) + phase(right.a, right.b));
-  vec4 faceGeometry = 0.5 * (sampleAt(d, cell) + sampleAt(d, cell + axis));
-  float edge = smoothstep(0.095, 0.24, faceGeometry.w);
-  float compression = 0.054 * concentration * (1.0 - concentration) * dot(faceGeometry.xy, axis) * edge;
-  Ink material = left;
-  if (compression < 0.0) material = right;
-  float amount = compression / max(0.015, phase(material.a, material.b));
-  // A small diffusion balances compression across the resolved interface.
-  return Ink(first + amount * material.a - 0.064 * (right.a - left.a),
-             fifth + amount * material.b - 0.064 * (right.b - left.b));
+  return Ink(first - 0.055 * (right.a - left.a), fifth - 0.055 * (right.b - left.b));
 }
 
 void main() {
@@ -178,6 +169,50 @@ void main() {
   float cap = max(1.0, phase(mass, fifth));
   pigmentA = mass / cap;
   pigmentB = vec4(fifth / cap, 0, 0, 0);
+}`;
+
+export const volumeShader = `${header}
+out vec4 result;
+void main() {
+  float mass = clamp(wax(vec2(0)), 0.0, 1.0);
+  float mobility = mass * (1.0 - mass);
+  result = vec4(mass, mobility, mobility * (2.0 * mass - 1.0), 0);
+}`;
+
+export const sumShader = `${header}
+out vec4 result;
+void main() {
+  ivec2 origin = ivec2(gl_FragCoord.xy) * 2;
+  ivec2 size = textureSize(a, 0);
+  result = vec4(0);
+  for (int y = 0; y < 2; y++) {
+    for (int x = 0; x < 2; x++) {
+      ivec2 tile = origin + ivec2(x, y);
+      if (all(lessThan(tile, size))) result += texelFetch(a, tile, 0);
+    }
+  }
+}`;
+
+export const refineShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+void main() {
+  vec4 first = texture(a, uv);
+  float fifth = texture(b, uv).r;
+  float mass = phase(first, fifth);
+  vec3 totals = texelFetch(c, ivec2(0), 0).rgb;
+  float goal = texelFetch(d, ivec2(0), 0).r;
+  // The double-well reaction restores the immiscible interface. Its weighted
+  // mean is removed so sharpening leaves total wax volume alone.
+  const float reaction = 0.42;
+  float response = 0.85 * (goal - totals.x) - reaction * totals.z;
+  float correction = clamp(response / max(totals.y, 0.0001), -0.35, 0.35);
+  float amount = clamp(mass + mass * (1.0 - mass) * (reaction * (2.0 * mass - 1.0) + correction), 0.0, 1.0);
+  float ratio = amount / max(mass, 0.00001);
+  pigmentA = first * ratio;
+  pigmentB = vec4(fifth * ratio, 0, 0, 0);
+  velocity = texture(e, uv);
 }`;
 
 export const brushShader = `${header}

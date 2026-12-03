@@ -1,21 +1,24 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
-  projectShader, seedShader, transportShader, waxDisplayShader,
-} from "./lava-shaders.js?v=8";
+  projectShader, refineShader, seedShader, sumShader, transportShader, volumeShader, waxDisplayShader,
+} from "./lava-shaders.js?v=9";
 
 export const LAVA_PATTERN = 10;
 
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 192 : 144;
   const height = width * 3 / 4;
-  const textureNames = ["a", "b", "c", "d"];
+  const textureNames = ["a", "b", "c", "d", "e"];
   const seed = compileProgram(seedShader, []);
   const geometry = compileProgram(geometryShader, ["a", "b"]);
   const forces = compileProgram(momentumShader, ["a", "b"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b"]);
   const project = compileProgram(projectShader, ["a", "b"]);
-  const transport = compileProgram(transportShader, textureNames);
+  const transport = compileProgram(transportShader, ["a", "b", "c"]);
+  const measure = compileProgram(volumeShader, ["a", "b"]);
+  const reduce = compileProgram(sumShader, ["a"]);
+  const refine = compileProgram(refineShader, textureNames);
   const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink"]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]"]);
 
@@ -26,8 +29,16 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const interfaceField = field();
   const provisionalVelocity = field();
   const divergenceField = field();
+  const volumeLayers = [field()];
+  while (volumeLayers.at(-1).width > 1 || volumeLayers.at(-1).height > 1) {
+    const previous = volumeLayers.at(-1);
+    volumeLayers.push(field(Math.ceil(previous.width / 2), Math.ceil(previous.height / 2)));
+  }
+  const waxGoal = field(1, 1);
   const spare = [];
   let accumulator = 0;
+  let waxAdded = false;
+  let refineNext = false;
 
   function framebuffer(textures) {
     const frame = gl.createFramebuffer();
@@ -44,15 +55,15 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     return frame;
   }
 
-  function field() {
+  function field(targetWidth = width, targetHeight = height) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, width, height);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, targetWidth, targetHeight);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return { texture, frame: framebuffer([texture]) };
+    return { texture, frame: framebuffer([texture]), width: targetWidth, height: targetHeight };
   }
 
   function state() {
@@ -64,9 +75,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     };
   }
 
-  function run(program, target, sources, setUniforms) {
+  function run(program, target, sources, setUniforms, size) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
-    gl.viewport(0, 0, target ? width : displayWidth, target ? height : displayHeight);
+    gl.viewport(0, 0, size?.width ?? (target ? width : displayWidth), size?.height ?? (target ? height : displayHeight));
     gl.useProgram(program.handle);
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -86,9 +97,29 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   function reset() {
     run(seed, current.all, []);
     clearPressure();
+    updateGoal();
+    refineNext = false;
+  }
+
+  function measureVolume() {
+    run(measure, volumeLayers[0].frame, current.fields.slice(0, 2));
+    for (let index = 1; index < volumeLayers.length; index++) {
+      const level = volumeLayers[index];
+      run(reduce, level.frame, [volumeLayers[index - 1]], undefined, level);
+    }
+    return volumeLayers.at(-1);
+  }
+
+  function updateGoal() {
+    const measured = measureVolume();
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, measured.frame);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, waxGoal.frame);
+    gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    waxAdded = false;
   }
 
   function step() {
+    if (waxAdded) updateGoal();
     const [inkA, inkB, velocity] = current.fields;
     const projected = next.fields[2];
     run(geometry, interfaceField.frame, [inkA, inkB]);
@@ -99,8 +130,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       [pressureFront, pressureBack] = [pressureBack, pressureFront];
     }
     run(project, projected.frame, [provisionalVelocity, pressureFront]);
-    run(transport, next.ink, [inkA, inkB, projected, interfaceField]);
+    run(transport, next.ink, [inkA, inkB, projected]);
     [current, next] = [next, current];
+    if (refineNext) {
+      const volume = measureVolume();
+      run(refine, next.all, [current.fields[0], current.fields[1], volume, waxGoal, current.fields[2]]);
+      [current, next] = [next, current];
+    }
+    refineNext = !refineNext;
   }
 
   function advance(seconds, amount) {
@@ -122,6 +159,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       gl.uniform1i(u.ink, ink);
     });
     [current, next] = [next, current];
+    if (mode === 5) waxAdded = true;
   }
 
   function snapshot() {
@@ -138,6 +176,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     spare.push(current);
     current = saved;
     clearPressure();
+    updateGoal();
+    refineNext = false;
   }
 
   return {

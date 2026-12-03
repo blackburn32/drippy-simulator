@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=8";
+import { createEngine } from "./engine.js?v=9";
 import { flowPoint } from "./flow.js?v=3";
-import { LAVA_PATTERN } from "./lava.js?v=8";
+import { LAVA_PATTERN } from "./lava.js?v=9";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
