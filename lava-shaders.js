@@ -72,7 +72,7 @@ void main() {
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  v += 0.085 * faceCurvature * (f.yz - f.x);
+  v += 0.26 * faceCurvature * (f.yz - f.x);
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-36.0 * (uv.x - 0.62) * (uv.x - 0.62));
   float roomTemperature = 1.0 - uv.y + 0.13 * heater * (1.0 - uv.y);
@@ -80,9 +80,9 @@ void main() {
   heat = mix(heat, 1.0, (1.0 - smoothstep(0.0, 0.10, uv.y)) * 0.19);
   heat = mix(heat, 0.0, smoothstep(0.90, 1.0, uv.y) * 0.19);
   float verticalWax = 0.5 * (f.x + f.z);
-  v.y += 0.025 * verticalWax * (0.5 * (heat + top.z) - 0.48);
+  v.y += 0.012 * verticalWax * (0.5 * (heat + top.z) - 0.48);
 
-  v *= 0.994;
+  v *= 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east);
   v.y *= boundary(uv + north * pixel(), north);
@@ -162,8 +162,13 @@ void main() {
   Ink here = at(vec2(0));
   Ink right = flux(vec2(0), east), left = flux(-east, east);
   Ink top = flux(vec2(0), north), bottom = flux(-north, north);
-  vec4 mass = max(vec4(0), here.a - right.a + left.a - top.a + bottom.a);
-  float fifth = max(0.0, here.b - right.b + left.b - top.b + bottom.b);
+  vec2 outward = texture(c, uv).xy;
+  float west = sampleAt(c, -east).x * float(uv.x >= pixel().x);
+  float south = sampleAt(c, -north).y * float(uv.y >= pixel().y);
+  // Remove the residual compression of a spatially uniform material.
+  float volume = 1.0 + outward.x + outward.y - west - south;
+  vec4 mass = max(vec4(0), here.a * volume - right.a + left.a - top.a + bottom.a);
+  float fifth = max(0.0, here.b * volume - right.b + left.b - top.b + bottom.b);
   float cap = max(1.0, phase(mass, fifth));
   pigmentA = mass / cap;
   pigmentB = vec4(fifth / cap, 0, 0, 0);

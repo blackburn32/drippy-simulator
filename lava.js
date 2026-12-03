@@ -1,7 +1,7 @@
 import {
   brushShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   projectShader, seedShader, transportShader, waxDisplayShader,
-} from "./lava-shaders.js?v=6";
+} from "./lava-shaders.js?v=7";
 
 export const LAVA_PATTERN = 10;
 
