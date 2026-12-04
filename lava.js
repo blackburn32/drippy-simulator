@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=23";
+} from "./lava-shaders.js?v=24";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -27,15 +27,16 @@ const localSteps = 150;
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 224 : 160;
   const height = width * 3 / 4;
+  const carrySteps = Math.round(640 * width / 192);
   const textureNames = ["a", "b", "c", "d", "e", "f", "g"];
   const seed = compileProgram(seedShader, ["ribbons", "monochrome", "fullCanvas"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
   const fill = compileProgram(fillShader, ["a", "b", "c"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
   const carry = compileProgram(carryShader, ["a"]);
-  const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c"]);
+  const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c", "currentFlow"]);
   const forces = compileProgram(momentumShader, [
-    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum",
+    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope",
   ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
@@ -47,7 +48,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
   const brushProgram = compileProgram(brushShader, [
-    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "carryMomentum", "fullCanvas",
+    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "fullCanvas",
   ]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
 
@@ -105,7 +106,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     carryMomentum = enabled;
     if (enabled && remainingSteps > 0) {
       carryRunning = true;
-      remainingSteps = 0;
+      remainingSteps = carrySteps;
     } else if (!enabled && carryRunning) {
       stopStrokeMotion();
     }
@@ -168,6 +169,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
+    if (program.uniforms.carryEnvelope) {
+      const t = Math.min(1, remainingSteps / (0.8 * carrySteps));
+      gl.uniform1f(program.uniforms.carryEnvelope, t * t * (3 - 2 * t));
+    }
     if (program.uniforms.fullCanvas) gl.uniform1i(program.uniforms.fullCanvas, Number(fullCanvas));
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -262,7 +267,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function advance(seconds, amount) {
-    const circulating = carryRunning || currentFlow[1] !== 0;
+    const circulating = currentFlow[1] !== 0;
     if (!remainingSteps && !circulating) return;
     const stepsPerSecond = (width / 192) * (22 + 83 * amount);
     accumulator = Math.min(4, accumulator + seconds * stepsPerSecond);
@@ -270,13 +275,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       step();
       accumulator -= 1;
       if (remainingSteps > 0) remainingSteps -= 1;
+      if (!remainingSteps && carryRunning) stopStrokeMotion();
     }
   }
 
   function brush(mode, point, motion, radius, strength, ink) {
     if (mode !== 8 && mode !== 9) {
-      if (carryMomentum) carryRunning = true;
-      else remainingSteps = localSteps;
+      carryRunning = carryMomentum;
+      remainingSteps = carryMomentum ? carrySteps : localSteps;
     }
     run(brushProgram, next.all, current.fields, u => {
       gl.uniform2fv(u.point, point);
@@ -305,14 +311,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (!fullCanvas) updateGoal();
     else waxAdded = false;
     refineNext = false;
-    carryRunning = carryMomentum && (saved.carryRunning || saved.remainingSteps > 0);
-    remainingSteps = carryRunning ? 0 : saved.remainingSteps;
+    carryRunning = carryMomentum && saved.remainingSteps > 0;
+    remainingSteps = carryRunning && !saved.carryRunning ? carrySteps : saved.remainingSteps;
     if (saved.carryRunning && !carryMomentum) stopStrokeMotion();
   }
 
   return {
     reset, advance, brush, snapshot, restore, configure, configureCurrent, configureMomentum, configureFill,
-    get moving() { return remainingSteps > 0 || carryRunning || currentFlow[1] !== 0; },
+    get moving() { return remainingSteps > 0 || currentFlow[1] !== 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),
     render: colors => run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors)),
