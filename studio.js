@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=14";
+import { createEngine } from "./engine.js?v=15";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=14";
+import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=15";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -109,7 +109,11 @@ function selectTool(name) {
 }
 
 function updateHelp() {
-  help.textContent = isFluidPattern(selectedPattern) ? lavaHelp[selectedTool] : tools[selectedTool].help;
+  help.textContent = usesFluid() ? lavaHelp[selectedTool] : tools[selectedTool].help;
+}
+
+function usesFluid() {
+  return engine?.supportsLava && isFluidPattern(selectedPattern);
 }
 
 function showPattern(pattern) {
@@ -127,8 +131,8 @@ function reflectRange(control) {
 
 function showLiquidSettings() {
   const settings = liquidSettings[selectedPattern];
-  liquidPanel.hidden = !settings;
-  if (!settings) return;
+  liquidPanel.hidden = !usesFluid();
+  if (liquidPanel.hidden) return;
   for (const control of liquidRanges) {
     control.value = settings[control.id];
     reflectRange(control);
@@ -168,7 +172,7 @@ function flush(seconds = 0) {
   pending.length = 0;
   if (playing && flowAmount && seconds) engine.advance(seconds, flowAmount);
   render();
-  if ((playing && flowAmount) || settling) schedule();
+  if ((playing && flowAmount && !engine.idlePattern) || settling) schedule();
 }
 
 function render() {
@@ -183,7 +187,7 @@ function animate(now) {
     return;
   }
   const seconds = lastAnimation ? Math.min(elapsed, 55) * 0.001 : 0;
-  if (playing && flowAmount && !isFluidPattern(selectedPattern)) {
+  if (playing && flowAmount && !usesFluid()) {
     flowTime = (flowTime + seconds) % (200 * Math.PI);
   }
   lastAnimation = now;
@@ -232,7 +236,7 @@ function stamp(stroke, point, direction, factor = 1) {
 }
 
 function enqueueStamp(stroke, point, direction, factor) {
-  if (isFluidPattern(selectedPattern)) {
+  if (usesFluid()) {
     pending.push([stroke.mode, point, direction, stroke.radius, stroke.force * factor, stroke.ink]);
     return;
   }
@@ -294,7 +298,7 @@ canvas.addEventListener("pointerup", event => {
     if (Math.hypot(...finalStep) > 0.001) stamp(stroke, point, finalStep);
   }
   finishStroke();
-  if (playing && !isFluidPattern(selectedPattern) && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
+  if (playing && !usesFluid() && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
     settling = { stroke, direction: stroke.direction, remaining: 12 };
     schedule();
   }
@@ -508,7 +512,10 @@ function startEngine() {
   try {
     engine = createEngine(canvas, resolution);
     history.length = 0;
-    for (const choice of patternButtons.filter(button => isFluidPattern(Number(button.dataset.pattern)))) {
+    for (const choice of patternButtons.filter(button => {
+      const pattern = Number(button.dataset.pattern);
+      return isFluidPattern(pattern) && !isSeedPattern(pattern);
+    })) {
       choice.disabled = !engine.supportsLava;
       choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
     }

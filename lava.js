@@ -1,21 +1,27 @@
 import {
   brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
-  projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=14";
+  patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
+} from "./lava-shaders.js?v=15";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
-export const isFluidPattern = pattern => pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
+export const isSeedPattern = pattern => pattern === 1 || pattern === 3 || pattern === 4;
+export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
+const patternDefaults = { viscosity: 72, mixing: 18, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
+  1: patternDefaults,
+  3: patternDefaults,
+  4: patternDefaults,
   [LAVA_PATTERN]: { viscosity: 61, mixing: 12, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
 };
 
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
-  const width = displayWidth >= 1000 ? 192 : 144;
+  const width = displayWidth >= 1000 ? 224 : 160;
   const height = width * 3 / 4;
   const textureNames = ["a", "b", "c", "d", "e", "f"];
   const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
+  const seedPattern = compileProgram(patternSeedShader, ["a", "b"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
   const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
@@ -24,11 +30,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
   const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation"]);
-  const measure = compileProgram(volumeShader, ["a", "b", "ribbons", "separation"]);
+  const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation"]);
   const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink"]);
-  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons"]);
+  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation"]);
 
   let current = state();
   let next = state();
@@ -121,16 +127,20 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     accumulator = 0;
   }
 
-  function reset(pattern) {
-    ribbons = pattern === RIBBONS_PATTERN;
-    run(seed, current.all, [], u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
+  function reset(pattern, sourceTextures) {
+    ribbons = pattern === RIBBONS_PATTERN || isSeedPattern(pattern);
+    if (sourceTextures) {
+      run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })));
+    } else {
+      run(seed, current.all, [], u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
+    }
     clearPressure();
     updateGoal();
     refineNext = false;
   }
 
   function measureVolume() {
-    run(measure, volumeLayers[0].frame, current.fields.slice(0, 2));
+    run(measure, volumeLayers[0].frame, current.fields);
     for (let index = 1; index < volumeLayers.length; index++) {
       const level = volumeLayers[index];
       run(reduce, level.frame, [volumeLayers[index - 1]], undefined, level);

@@ -1,5 +1,6 @@
 import { flowShader } from "./flow.js?v=3";
 import { marbleFields } from "./marbling.js?v=10";
+import { brushMap } from "./brush-map.js?v=15";
 
 export const vertexShader = `#version 300 es
 out vec2 uv;
@@ -26,6 +27,7 @@ uniform int mode;
 
 const float tau = 6.2831853;
 ${marbleFields}
+${brushMap}
 
 void pigment(int index, out vec4 a, out vec4 b) {
   a = vec4(float(index == 0), float(index == 1), float(index == 2), float(index == 3));
@@ -92,16 +94,7 @@ void main() {
     inkB = mix(inkB, b, coverage);
     return;
   }
-  if (mode == 6) {
-    source -= direction * strength * 1.6 * falloff;
-  } else if (mode == 7) {
-    source = rotate(source, strength * falloff * falloff);
-  } else if (mode == 8) {
-    vec2 axis = normalize(direction + vec2(0.000001, 0));
-    float across = dot(d, vec2(-axis.y, axis.x)) / radius;
-    float tooth = pow(0.5 + 0.5 * cos(across * tau * 2.5), 3.0);
-    source -= direction * strength * falloff * tooth * 2.6;
-  }
+  source = brushSource(mode, d, direction, radius, strength, falloff);
   sampleInk(point + source / scale, inkA, inkB);
 
   if (mode == 9 && falloff > 0.0) {

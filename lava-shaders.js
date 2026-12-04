@@ -1,4 +1,5 @@
 import { marbleFields } from "./marbling.js?v=10";
+import { brushMap } from "./brush-map.js?v=15";
 
 const header = `#version 300 es
 precision highp float;
@@ -76,6 +77,19 @@ void main() {
   float total = max(1.0, phase(pigmentA, pigmentB.r));
   pigmentA /= total;
   pigmentB /= total;
+  velocity = vec4(0, 0, 1.0 - uv.y, 0);
+}`;
+
+export const patternSeedShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+void main() {
+  vec4 first = texture(a, uv);
+  float fifth = texture(b, uv).r;
+  float total = max(1.0, phase(first, fifth));
+  pigmentA = first / total;
+  pigmentB = vec4(fifth / total, 0, 0, 0);
   velocity = vec4(0, 0, 1.0 - uv.y, 0);
 }`;
 
@@ -343,10 +357,16 @@ void main() {
 export const volumeShader = `${header}
 out vec4 result;
 
-float unlikeAcross(vec2 axis) {
+float separatingContact(vec2 axis) {
   vec4 minus = sampleAt(a, -axis), plus = sampleAt(a, axis);
   float fifthMinus = sampleAt(b, -axis).r, fifthPlus = sampleAt(b, axis).r;
-  return phase(minus, fifthMinus) * phase(plus, fifthPlus) - dot(minus, plus) - fifthMinus * fifthPlus;
+  float unlike = phase(minus, fifthMinus) * phase(plus, fifthPlus) - dot(minus, plus) - fifthMinus * fifthPlus;
+  vec2 flowDelta = sampleAt(c, axis).xy - sampleAt(c, -axis).xy;
+  vec2 normal = normalize(axis);
+  float stretch = dot(flowDelta, normal);
+  float slip = abs(dot(flowDelta, vec2(-normal.y, normal.x)));
+  float pulling = max(0.0, stretch + 0.32 * slip);
+  return smoothstep(0.08, 0.64, unlike) * smoothstep(0.017, 0.13, pulling);
 }
 
 void main() {
@@ -355,11 +375,11 @@ void main() {
   float film = 0.0;
   float wetting = smoothstep(0.48, 0.96, separation);
   if (wetting > 0.0) {
-    // A film needs unlike liquids on opposing sides. An isolated filament
-    // or a collision between matching colors has no wetting penalty.
-    float straight = max(unlikeAcross(1.47 * east), unlikeAcross(1.47 * north));
-    float diagonal = max(unlikeAcross(vec2(1.04, 1.04)), unlikeAcross(vec2(1.04, -1.04)));
-    film = wetting * smoothstep(0.07, 0.72, max(straight, diagonal));
+    // Clear liquid enters as unlike colors pull past or away from each other.
+    // A resting or compressing contact stays flush.
+    float straight = max(separatingContact(1.47 * east), separatingContact(1.47 * north));
+    float diagonal = max(separatingContact(vec2(1.04, 1.04)), separatingContact(vec2(1.04, -1.04)));
+    film = wetting * max(straight, diagonal);
   }
   float credit = mobility * (1.0 - 0.98 * film);
   float reaction = ribbons ? 0.36 : 0.42;
@@ -412,8 +432,10 @@ layout(location = 2) out vec4 velocity;
 uniform vec2 point, motion;
 uniform float radius, strength;
 uniform int tool, ink;
+${brushMap}
 void main() {
-  vec2 offset = (uv - point) * vec2(4.0 / 3.0, 1.0);
+  vec2 scale = vec2(4.0 / 3.0, 1.0);
+  vec2 offset = (uv - point) * scale;
   float r = length(offset);
   float weight = 1.0 - smoothstep(0.0, radius, r);
   pigmentA = texture(a, uv);
@@ -440,14 +462,13 @@ void main() {
     pigmentA = mix(pigmentA, sumA * amount, blend);
     pigmentB.r = mix(pigmentB.r, sumB * amount, blend);
   } else {
-    vec2 force = motion * 23.0;
-    if (tool == 7) force = vec2(-offset.y, offset.x) * (1.8 / radius);
-    if (tool == 8) {
-      vec2 axis = normalize(motion + vec2(0.00001, 0));
-      float across = dot(offset, vec2(-axis.y, axis.x)) / radius;
-      force *= pow(0.5 + 0.5 * cos(across * 15.7), 3.0);
-    }
-    velocity.xy += force * weight * strength;
+    vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
+    vec2 displaced = point + source / scale;
+    pigmentA = texture(a, displaced);
+    pigmentB = texture(b, displaced);
+    velocity = texture(c, displaced);
+    // The map moves the material immediately and leaves momentum behind.
+    velocity.xy += (offset - source) * (tool == 8 ? 44.0 : 32.0);
   }
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
@@ -459,14 +480,18 @@ void main() {
   vec4 first = texture(a, uv);
   float fifth = texture(b, uv).r;
   float total = phase(first, fifth);
-  vec3 material = (palette[0] * first.x + palette[1] * first.y + palette[2] * first.z
-                 + palette[3] * first.w + palette[4] * fifth) / max(total, 0.001);
+  float exponent = 1.0 + 0.62 * separation;
+  vec4 crisp = pow(max(first, vec4(0.0)), vec4(exponent));
+  float crispFifth = pow(max(0.0, fifth), exponent);
+  vec3 material = (palette[0] * crisp.x + palette[1] * crisp.y + palette[2] * crisp.z
+                 + palette[3] * crisp.w + palette[4] * crispFifth) / max(phase(crisp, crispFifth), 0.001);
   vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
   float rim = clamp(length(gradient), 0.0, 1.0);
   float light = dot(gradient, vec2(0.38, -0.66));
-  vec3 bath = palette[5] * (0.83 + 0.24 * uv.y);
+  vec3 bath = palette[5];
   vec3 waxColor = material * ((ribbons ? 0.99 : 0.91) + light * 0.36)
       + vec3((ribbons ? 0.009 : 0.035) + rim * 0.075 + max(0.0, light) * 0.12);
-  float coverage = smoothstep(0.32, 0.68, total);
+  float edge = clamp(fwidth(total) * 0.8, 0.058, 0.15);
+  float coverage = smoothstep(0.50 - edge, 0.50 + edge, total);
   color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;

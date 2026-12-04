@@ -7,7 +7,7 @@
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
   <link rel="stylesheet" href="./studio.css?v=11">
-  <script type="module" src="./studio.js?v=14"></script>
+  <script type="module" src="./studio.js?v=15"></script>
 </head>
 <body>
   <div class="shell">
@@ -78,7 +78,7 @@
             <input id="viscosity" data-liquid type="range" min="0" max="100" value="79" title="Higher viscosity resists changes in the flow.">
             <label for="mixing">Color mixing <output id="mixing-value" for="mixing">4%</output></label>
             <input id="mixing" data-liquid type="range" min="0" max="100" value="4" aria-describedby="mixing-help">
-            <p class="sr-only" id="mixing-help">Low values let a film of the surrounding liquid form between different colors. High values let colors merge and blend.</p>
+            <p class="sr-only" id="mixing-help">Low values keep colors distinct and let them peel apart when pulled. High values let colors merge and blend.</p>
             <label for="tension">Surface tension <output id="tension-value" for="tension">23%</output></label>
             <input id="tension" data-liquid type="range" min="0" max="100" value="23" title="Higher tension rounds blobs and tightens the boundaries between separate colors.">
             <label for="buoyancy">Buoyancy <output id="buoyancy-value" for="buoyancy">50%</output></label>
