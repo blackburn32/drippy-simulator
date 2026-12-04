@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=28";
+} from "./lava-shaders.js?v=29";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -28,7 +28,7 @@ const localSteps = 150;
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 256 : 192;
   const height = width * 3 / 4;
-  const carrySteps = Math.round(640 * width / 192);
+  const carrySteps = Math.round(780 * width / 192);
   const textureNames = ["a", "b", "c", "d", "e", "f", "g"];
   const seed = compileProgram(seedShader, ["ribbons", "monochrome", "fullCanvas"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
@@ -42,9 +42,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
   const project = compileProgram(projectShader, ["a", "b", "currentFlow"]);
-  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid", "currentFlow", "fullCanvas"]);
+  const transport = compileProgram(transportShader, [
+    "a", "b", "c", "ribbons", "liquid", "currentFlow", "fullCanvas", "carryMomentum", "carryEnvelope",
+  ]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
-  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation", "currentFlow"]);
+  const separateColors = compileProgram(separateColorsShader, [
+    "a", "b", "c", "d", "e", "separation", "currentFlow", "carryMomentum", "carryEnvelope",
+  ]);
   const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation", "currentFlow"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
@@ -96,7 +100,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     // Keep explicit diffusion within the grid solver's stable range.
     const miscibility = Math.min(1, mixing / 65);
     separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
-    const diffusion = 0.012 * separation + 0.00075 * mixing * (1 - 0.91 * separation);
+    const diffusion = 0.00075 * mixing;
     liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
   }
 
@@ -175,7 +179,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
     if (program.uniforms.carryEnvelope) {
-      const t = Math.min(1, remainingSteps / (0.8 * carrySteps));
+      const t = remainingSteps / carrySteps;
       gl.uniform1f(program.uniforms.carryEnvelope, t * t * (3 - 2 * t));
     }
     if (program.uniforms.fullCanvas) gl.uniform1i(program.uniforms.fullCanvas, Number(fullCanvas));

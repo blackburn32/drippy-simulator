@@ -31,6 +31,9 @@ float activation(float age) {
 float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
   return activation(min(sampleAt(velocity, position).w, sampleAt(velocity, position + delta).w));
 }
+float strokeFade() {
+  return carryMomentum && currentFlow.y == 0.0 ? carryEnvelope : 1.0;
+}
 `;
 
 // Catmull–Rom reconstruction combines the two center weights in one
@@ -303,8 +306,8 @@ vec2 preserveVortices() {
 
 void main() {
   vec4 previous = cellAt(a);
-  float coast = carryMomentum && currentFlow.y == 0.0 ? carryEnvelope : 1.0;
-  float decay = carryMomentum ? mix(0.958, 1.0, coast) : mix(0.975, 0.984, toolFlow);
+  float coast = strokeFade();
+  float decay = carryMomentum ? 0.999 : mix(0.975, 0.984, toolFlow);
   float age = previous.w > 0.035 ? previous.w * decay : 0.0;
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
@@ -346,7 +349,7 @@ void main() {
   if (carryMomentum) {
     v += preserveVortices() * carryEnvelope * (1.0 - 0.85 * combed);
   }
-  v *= carryMomentum ? mix(0.94, 0.9992, coast) : (ribbons ? 0.996 : 0.989);
+  v *= carryMomentum ? 0.9988 : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east) * activation(min(age, decay * sampleAt(a, east).w));
@@ -407,7 +410,8 @@ Ink flux(vec2 cell, vec2 axis) {
   }
   float influence = activeFace(c, cell, axis);
   if (influence <= 0.0) return Ink(vec4(0), 0.0);
-  float speed = dot(sampleAt(c, cell).xy, axis);
+  // Fade visible transport once per step while the pressure solve uses the stored velocity.
+  float speed = strokeFade() * dot(sampleAt(c, cell).xy, axis);
   Ink left = at(cell), right = at(cell + axis);
   Ink upwind = left, across = right;
   if (speed < 0.0) {
@@ -449,9 +453,10 @@ void main() {
   Ink here = at(vec2(0));
   Ink right = flux(vec2(0), east), left = flux(-east, east);
   Ink top = flux(vec2(0), north), bottom = flux(-north, north);
-  vec2 outward = texture(c, uv).xy;
-  float west = sampleAt(c, -east).x * float(uv.x >= pixel().x);
-  float south = sampleAt(c, -north).y * float(uv.y >= pixel().y);
+  float fade = strokeFade();
+  vec2 outward = fade * texture(c, uv).xy;
+  float west = fade * sampleAt(c, -east).x * float(uv.x >= pixel().x);
+  float south = fade * sampleAt(c, -north).y * float(uv.y >= pixel().y);
   // Remove the residual compression of a spatially uniform material.
   float volume = 1.0 + outward.x + outward.y - west - south;
   vec4 mass = max(vec4(0), here.a * volume - right.a + left.a - top.a + bottom.a);
@@ -513,7 +518,7 @@ Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide, float influence
   float totalRight = phase(fromRight, fifthRight);
   float exchangeable = min(totalLeft, totalRight);
   if (exchangeable < 0.00001) return Ink(vec4(0), 0.0);
-  float amount = 0.19 * separation * influence * exchangeable;
+  float amount = 0.24 * separation * strokeFade() * influence * exchangeable;
   float leftScale = amount / totalLeft;
   float rightScale = amount / totalRight;
   return Ink(leftScale * fromLeft - rightScale * fromRight, leftScale * fifthLeft - rightScale * fifthRight);
@@ -751,8 +756,13 @@ void sharpenBoundary(vec4 first, float fifth, vec4 ridge, float ridgeFifth,
   float slope = rate / max(0.001, max(gridPerPixel.x, gridPerPixel.y));
   float sharpness = 0.97 * separation * smoothstep(0.065, 0.28, slope);
   float exponent = 1.0 + 1.40 * separation;
-  coverage = mix(pow(first, vec4(exponent)), edge, sharpness);
-  coverageFifth = mix(pow(fifth, exponent), edgeFifth, sharpness);
+  // Keep weaker pigments from tinting a stronger phase. The edge coverage
+  // still resolves both colors at a narrow contact.
+  float floorWeight = strongest.x - 0.24;
+  vec4 primary = smoothstep(vec4(floorWeight), vec4(strongest.x), first);
+  float primaryFifth = smoothstep(floorWeight, strongest.x, fifth);
+  coverage = mix(pow(first, vec4(exponent)) * mix(vec4(1.0), primary, 0.94 * separation), edge, sharpness);
+  coverageFifth = mix(pow(fifth, exponent) * mix(1.0, primaryFifth, 0.94 * separation), edgeFifth, sharpness);
 }
 
 void main() {

@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=28";
+import { createEngine } from "./engine.js?v=29";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=28";
+import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=29";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -10,9 +10,9 @@ const themes = [
   ["#642d41", "#be5c6e", "#ce8139", "#ffe4c4", "#b5b4db", "#301e2b"],
 ];
 const tools = {
-  drop: { mode: 5, help: "Tap or drag to add ink from the selected swatch." },
+  drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
   smudge: { mode: 6, help: "Drag through the ink to pull it into veins." },
-  swirl: { mode: 7, help: "Drag across the canvas to curl the ink." },
+  swirl: { mode: 7, help: "Hold in place or drag across the canvas to swirl the ink." },
   comb: { mode: 8, help: "Drag through the ink to rake several grooves at once." },
 };
 
@@ -61,6 +61,7 @@ let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 let flowTime = 0;
 const flowAmount = 0.65;
 const brushStrength = 0.58;
+const brushPulseInterval = 48;
 let currentPattern = 0;
 let reversedCurrent = false;
 let lastAnimation = 0;
@@ -158,6 +159,26 @@ function schedule() {
   if (engine && !frame) frame = requestAnimationFrame(animate);
 }
 
+function repeatsWhileHeld(stroke) {
+  return stroke?.mode === 5 || stroke?.mode === 7;
+}
+
+function pulseBrush(now) {
+  const stroke = activeStroke;
+  if (!repeatsWhileHeld(stroke)) return;
+  const elapsed = now - stroke.lastPulse;
+  if (elapsed < brushPulseInterval) return;
+  stroke.lastPulse = now;
+  stroke.holdTime += Math.min(elapsed, 80) / 1000;
+  if (stroke.mode === 5) {
+    // The added ink spreads into the filled tray as the hold continues.
+    const spread = 1 + 1.1 * (1 - Math.exp(-stroke.holdTime / 1.8));
+    stamp(stroke, stroke.point, [0, 0], 1, stroke.radius * spread);
+  } else {
+    stamp(stroke, stroke.point, [0, 0], 0.55);
+  }
+}
+
 function flush(seconds = 0) {
   if (frame) cancelAnimationFrame(frame);
   frame = 0;
@@ -167,7 +188,7 @@ function flush(seconds = 0) {
   pending.length = 0;
   if (playing && seconds) engine.advance(seconds, flowAmount);
   render();
-  if ((playing && engine.moving) || settling) schedule();
+  if ((playing && engine.moving) || settling || repeatsWhileHeld(activeStroke)) schedule();
 }
 
 function render() {
@@ -177,7 +198,7 @@ function render() {
 function animate(now) {
   frame = 0;
   const elapsed = now - lastAnimation;
-  if ((playing || settling) && elapsed < (lowPower ? 40 : 30) && !pending.length) {
+  if ((playing || settling || repeatsWhileHeld(activeStroke)) && elapsed < (lowPower ? 40 : 30) && !pending.length) {
     schedule();
     return;
   }
@@ -186,6 +207,7 @@ function animate(now) {
     flowTime = (flowTime + seconds) % (200 * Math.PI);
   }
   lastAnimation = now;
+  pulseBrush(now);
   if (settling) {
     const { stroke, direction, remaining } = settling;
     const travel = (1 - remaining / 12) * 1.8;
@@ -276,34 +298,37 @@ function positionCursor(point) {
   cursor.hidden = false;
 }
 
-function stamp(stroke, point, direction, factor = 1) {
+function stamp(stroke, point, direction, factor = 1, radius = stroke.radius) {
   if (!stroke.saved) {
     saveArtwork();
     stroke.saved = true;
   }
-  enqueueStamp(stroke, point, direction, factor);
+  enqueueStamp(stroke, point, direction, factor, radius);
   schedule();
 }
 
-function enqueueStamp(stroke, point, direction, factor) {
+function enqueueStamp(stroke, point, direction, factor, radius = stroke.radius) {
   if (usesFluid()) {
-    pending.push([stroke.mode, point, direction, stroke.radius, stroke.force * factor, stroke.ink]);
+    pending.push([stroke.mode, point, direction, radius, stroke.force * factor, stroke.ink]);
     return;
   }
   const material = flowPoint(point, flowTime, flowAmount);
   const trail = flowPoint([point[0] - direction[0] * 3 / 4, point[1] - direction[1]], flowTime, flowAmount);
   const motion = [(material[0] - trail[0]) * 4 / 3, material[1] - trail[1]];
-  pending.push([stroke.mode, material, motion, stroke.radius, stroke.force * factor, stroke.ink]);
+  pending.push([stroke.mode, material, motion, radius, stroke.force * factor, stroke.ink]);
 }
 
 function continueStroke(point) {
   const stroke = activeStroke;
+  stroke.point = point;
   const dx = (point[0] - stroke.last[0]) * 4 / 3;
   const dy = point[1] - stroke.last[1];
   const distance = Math.hypot(dx, dy);
   const spacing = stroke.radius * (stroke.mode === 5 ? 0.6 : stroke.mode === 8 && usesFluid() ? 0.14 : 0.23);
   const steps = Math.min(50, Math.floor(distance / spacing));
   if (!steps) return;
+  stroke.lastPulse = performance.now();
+  stroke.holdTime = 0;
   const step = [dx * spacing / distance, dy * spacing / distance];
   stroke.direction = step;
   for (let index = 0; index < steps; index++) {
@@ -325,10 +350,13 @@ canvas.addEventListener("pointerdown", event => {
   settling = undefined;
   flush();
   const point = canvasPoint(event);
-  activeStroke = { ...settings(), last: point, pointer: event.pointerId, saved: false };
+  activeStroke = {
+    ...settings(), last: point, point, pointer: event.pointerId, saved: false,
+    lastPulse: performance.now(), holdTime: 0,
+  };
   canvas.setPointerCapture(event.pointerId);
   if (event.pointerType !== "touch") positionCursor(point);
-  if (activeStroke.mode === 5 || activeStroke.mode === 7) stamp(activeStroke, point, [0, 0]);
+  if (repeatsWhileHeld(activeStroke)) stamp(activeStroke, point, [0, 0]);
 });
 
 canvas.addEventListener("pointermove", event => {
@@ -359,6 +387,7 @@ for (const type of ["pointercancel", "lostpointercapture"]) {
     if (activeStroke?.pointer === event.pointerId) finishStroke();
   });
 }
+window.addEventListener("blur", finishStroke);
 
 canvas.addEventListener("pointerleave", () => { cursor.hidden = true; });
 canvas.addEventListener("blur", () => { cursor.hidden = true; });
