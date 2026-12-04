@@ -248,6 +248,7 @@ void main() {
 
 export const momentumShader = `${header}
 out vec4 momentum;
+uniform float toolFlow;
 
 float currentStream(vec2 position) {
   vec2 p = position - 0.5;
@@ -303,7 +304,7 @@ vec2 preserveVortices() {
 void main() {
   vec4 previous = cellAt(a);
   float coast = carryMomentum && currentFlow.y == 0.0 ? carryEnvelope : 1.0;
-  float decay = carryMomentum ? mix(0.958, 1.0, coast) : 0.975;
+  float decay = carryMomentum ? mix(0.958, 1.0, coast) : mix(0.975, 0.984, toolFlow);
   float age = previous.w > 0.035 ? previous.w * decay : 0.0;
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
@@ -631,7 +632,7 @@ layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
 uniform vec2 point, motion;
-uniform float radius, strength;
+uniform float radius, strength, toolFlow;
 uniform int tool, ink;
 ${brushMap}
 ${cubicSampling}
@@ -643,7 +644,10 @@ void main() {
   pigmentA = cellAt(a);
   pigmentB = cellAt(b);
   velocity = cellAt(c);
-  if (r >= radius * 1.16) return;
+  bool stirring = tool != 9 && (tool != 8 || dot(motion, motion) > 0.0);
+  float wake = stirring ? toolFlow : 0.0;
+  float reach = radius * mix(1.16, 1.65, wake);
+  if (r >= reach) return;
   float history = velocity.w;
   if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
@@ -653,7 +657,7 @@ void main() {
     pigmentA = mix(pigmentA, chosen, coverage);
     pigmentB.r = mix(pigmentB.r, float(ink == 4), coverage);
     pigmentB.g *= 1.0 - coverage;
-    velocity.xy += offset * weight * 3.0 * strength;
+    velocity.xy += offset * weight * mix(1.8, 3.0, wake) * strength;
   } else if (tool == 9) {
     vec4 sumA = vec4(0);
     float sumB = 0.0;
@@ -675,7 +679,7 @@ void main() {
     float edge = (1.0 - smoothstep(0.52, 0.99, abs(along)))
                * (1.0 - smoothstep(0.52, 0.99, abs(across)))
                * (1.0 - smoothstep(0.83, 1.0, r / radius));
-    vec2 shift = motion * strength * (4.2 * tooth * edge);
+    vec2 shift = motion * strength * (mix(4.2, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
       vec2 displaced = uv - shift / scale;
       vec3 xs, ys, wx, wy;
@@ -688,8 +692,8 @@ void main() {
         pigmentA /= max(1.0, total);
         pigmentB.r /= max(1.0, total);
       }
-      pigmentB.g = min(pigmentB.g, -0.98 * edge);
-      velocity.xy *= 1.0 - 0.92 * edge;
+      pigmentB.g = mix(min(pigmentB.g, -0.98 * edge), max(0.0, pigmentB.g), wake);
+      velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
     }
   } else if (weight > 0.0 && tool != 8) {
     vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
@@ -700,10 +704,19 @@ void main() {
     velocity = texture(c, displaced);
     if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
     // The map moves the material immediately and leaves momentum behind.
-    velocity.xy += (offset - source) * 32.0;
+    velocity.xy += (offset - source) * mix(23.0, 32.0, wake);
   }
-  float contact = 1.0 - smoothstep(0.70 * radius, 1.16 * radius, r);
-  velocity.w = max(history, tool == 8 || tool == 9 ? 0.0 : contact);
+  if (wake > 0.0) {
+    // The teeth shape the stroke, while this broader impulse stirs the surrounding liquid.
+    float falloff = 1.0 - smoothstep(0.0, reach, r);
+    vec2 impulse = 12.0 * motion;
+    if (tool == 5) impulse = 3.0 * offset;
+    if (tool == 7) impulse = 4.0 * vec2(offset.y, -offset.x);
+    velocity.xy += impulse * (strength * wake * falloff);
+  }
+  float contact = 1.0 - smoothstep(0.70 * radius, reach, r);
+  float activationWeight = tool == 8 ? wake : float(stirring);
+  velocity.w = max(history, contact * activationWeight);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
 

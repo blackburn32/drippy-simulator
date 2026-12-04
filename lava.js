@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=24";
+} from "./lava-shaders.js?v=25";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -36,7 +36,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const carry = compileProgram(carryShader, ["a"]);
   const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c", "currentFlow"]);
   const forces = compileProgram(momentumShader, [
-    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope",
+    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope", "toolFlow",
   ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
@@ -48,7 +48,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
   const brushProgram = compileProgram(brushShader, [
-    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "fullCanvas",
+    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "fullCanvas", "toolFlow",
   ]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
 
@@ -81,6 +81,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let refineNext = false;
   let ribbons = false;
   let separation = 0;
+  let toolFlow = 0;
   let carryMomentum = false;
   let carryRunning = false;
   let fullCanvas = false;
@@ -89,6 +90,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   configure(liquidDefaults[LAVA_PATTERN]);
 
   function configure({ viscosity, mixing, tension, buoyancy }) {
+    const paint = Math.min(1, viscosity / 60);
+    toolFlow = 1 - paint * paint * (3 - 2 * paint);
     // Keep explicit diffusion within the grid solver's stable range.
     const miscibility = Math.min(1, mixing / 65);
     separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
@@ -167,6 +170,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.ribbons) gl.uniform1i(program.uniforms.ribbons, Number(ribbons));
     if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
+    if (program.uniforms.toolFlow) gl.uniform1f(program.uniforms.toolFlow, toolFlow);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
     if (program.uniforms.carryEnvelope) {
@@ -280,9 +284,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function brush(mode, point, motion, radius, strength, ink) {
-    if (mode !== 8 && mode !== 9) {
+    const movingComb = mode === 8 && toolFlow > 0 && (motion[0] !== 0 || motion[1] !== 0);
+    if (movingComb || (mode !== 8 && mode !== 9)) {
       carryRunning = carryMomentum;
-      remainingSteps = carryMomentum ? carrySteps : localSteps;
+      remainingSteps = carryMomentum ? carrySteps : localSteps + Math.round(85 * toolFlow);
     }
     run(brushProgram, next.all, current.fields, u => {
       gl.uniform2fv(u.point, point);
