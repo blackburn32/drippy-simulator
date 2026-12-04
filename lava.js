@@ -1,7 +1,7 @@
 import {
-  brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
+  brushShader, carryShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=17";
+} from "./lava-shaders.js?v=18";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -18,6 +18,9 @@ export const liquidDefaults = {
   [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
 };
 
+const localSteps = 150;
+const carrySteps = 420;
+
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 224 : 160;
   const height = width * 3 / 4;
@@ -25,7 +28,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const seed = compileProgram(seedShader, ["ribbons"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
-  const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation", "currentFlow"]);
+  const carry = compileProgram(carryShader, ["a", "clearMotion"]);
+  const forces = compileProgram(momentumShader, [
+    "a", "b", "c", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum",
+  ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
   const project = compileProgram(projectShader, ["a", "b", "currentFlow"]);
@@ -48,6 +54,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const guideFields = [field(), field()];
   const guideFrame = framebuffer(guideFields.map(layer => layer.texture));
   const provisionalVelocity = field();
+  const carriedVelocity = field();
   const divergenceField = field();
   const volumeLayers = [field()];
   const filmState = field();
@@ -64,6 +71,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let refineNext = false;
   let ribbons = false;
   let separation = 0;
+  let carryMomentum = false;
   const liquid = new Float32Array(4);
   const currentFlow = new Float32Array(2);
   configure(liquidDefaults[LAVA_PATTERN]);
@@ -79,6 +87,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   function configureCurrent(pattern, strength) {
     currentFlow[0] = pattern;
     currentFlow[1] = pattern === 0 ? 0 : strength;
+  }
+
+  function configureMomentum(enabled) {
+    if (carryMomentum === enabled) return;
+    carryMomentum = enabled;
+    if (!remainingSteps) return;
+    if (enabled) remainingSteps = carrySteps;
+    else stopStrokeMotion();
   }
 
   function framebuffer(textures) {
@@ -124,6 +140,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
+    if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryMomentum && remainingSteps > 0));
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -137,6 +154,20 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, pressureFront.frame);
     gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
     accumulator = 0;
+  }
+
+  function copyField(source, target) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.frame);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.frame);
+    gl.blitFramebuffer(0, 0, source.width, source.height, 0, 0, target.width, target.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  }
+
+  function stopStrokeMotion() {
+    const velocity = current.fields[2];
+    run(carry, carriedVelocity.frame, [velocity], u => gl.uniform1i(u.clearMotion, 1));
+    copyField(carriedVelocity, velocity);
+    clearPressure();
+    remainingSteps = 0;
   }
 
   function reset(pattern, sourceTextures) {
@@ -163,9 +194,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
 
   function updateGoal() {
     const measured = measureVolume();
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, measured.frame);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, waxGoal.frame);
-    gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    copyField(measured, waxGoal);
     waxAdded = false;
   }
 
@@ -173,8 +202,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (waxAdded) updateGoal();
     const [inkA, inkB, velocity] = current.fields;
     const projected = next.fields[2];
+    let sourceVelocity = velocity;
+    if (carryMomentum && remainingSteps > 0) {
+      run(carry, carriedVelocity.frame, [velocity], u => gl.uniform1i(u.clearMotion, 0));
+      sourceVelocity = carriedVelocity;
+    }
     run(geometry, interfaceFrame, [inkA, inkB]);
-    run(forces, provisionalVelocity.frame, [velocity, interfaceField, colorStressField]);
+    run(forces, provisionalVelocity.frame, [sourceVelocity, interfaceField, colorStressField]);
     run(divergence, divergenceField.frame, [provisionalVelocity]);
     for (let i = 0; i < 18; i++) {
       run(pressure, pressureBack.frame, [pressureFront, divergenceField, provisionalVelocity]);
@@ -220,17 +254,13 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     });
     [current, next] = [next, current];
     if (mode === 5) waxAdded = true;
-    if (mode !== 9) remainingSteps = 150;
+    if (mode !== 9) remainingSteps = carryMomentum ? carrySteps : localSteps;
   }
 
   function snapshot() {
     const saved = spare.pop() ?? state();
-    current.fields.forEach((source, i) => {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.frame);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, saved.fields[i].frame);
-      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    });
-    return { state: saved, ribbons, remainingSteps };
+    current.fields.forEach((source, i) => copyField(source, saved.fields[i]));
+    return { state: saved, ribbons, remainingSteps, carryMomentum };
   }
 
   function restore(saved) {
@@ -241,10 +271,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     updateGoal();
     refineNext = false;
     remainingSteps = saved.remainingSteps;
+    if (remainingSteps > 0 && saved.carryMomentum && !carryMomentum) stopStrokeMotion();
   }
 
   return {
-    reset, advance, brush, snapshot, restore, configure, configureCurrent,
+    reset, advance, brush, snapshot, restore, configure, configureCurrent, configureMomentum,
     get moving() { return remainingSteps > 0 || currentFlow[1] !== 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),

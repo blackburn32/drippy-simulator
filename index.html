@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#131313">
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
-  <link rel="stylesheet" href="./studio.css?v=17">
-  <script type="module" src="./studio.js?v=17"></script>
+  <link rel="stylesheet" href="./studio.css?v=18">
+  <script type="module" src="./studio.js?v=18"></script>
 </head>
 <body>
   <div class="shell">
@@ -95,6 +95,10 @@
           <label for="flow">Flow speed <output id="flow-value" for="flow">65%</output></label>
           <input id="flow" type="range" min="0" max="100" value="65">
           <div id="current-controls" class="current-controls" hidden>
+            <label class="check-control momentum-control" for="carry-momentum">
+              <input id="carry-momentum" type="checkbox" aria-describedby="momentum-help">Carry momentum
+            </label>
+            <p class="sr-only" id="momentum-help">Let tool motion travel into nearby liquid and gradually settle.</p>
             <label for="current-pattern">Current</label>
             <select id="current-pattern">
               <option value="0">Off</option>

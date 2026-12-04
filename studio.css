@@ -132,6 +132,7 @@ input[type="range"]:last-child { margin-bottom: 0; }
 #current-parameters { margin-top: 12px; }
 .brush-controls .check-control { display: flex; align-items: center; justify-content: flex-start; gap: 7px; }
 .check-control input { margin: 0; accent-color: var(--accent); }
+.momentum-control { margin-bottom: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (min-width: 781px) and (max-height: 820px) {

@@ -9,6 +9,7 @@ uniform bool ribbons;
 uniform vec4 liquid;
 uniform float separation;
 uniform vec2 currentFlow;
+uniform bool carryMomentum;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -138,6 +139,31 @@ void main() {
   }
 }`;
 
+export const carryShader = `${header}
+out vec4 result;
+uniform bool clearMotion;
+
+float incoming(vec2 offset) {
+  vec4 neighbor = sampleAt(a, offset);
+  vec2 velocity = 0.5 * (neighbor.xy
+      + vec2(sampleAt(a, offset - east).x, sampleAt(a, offset - north).y));
+  float forward = max(0.0, dot(velocity, -offset));
+  float reach = smoothstep(0.008, 0.11, forward + 0.56 * length(velocity));
+  return 0.963 * neighbor.w * reach;
+}
+
+void main() {
+  result = cellAt(a);
+  if (clearMotion) {
+    result = vec4(0, 0, result.z, 0);
+    return;
+  }
+  // Open the adjacent solver cells where existing momentum reaches them.
+  // This pass transfers the active area without injecting any velocity.
+  float fromNearby = max(max(incoming(-east), incoming(east)), max(incoming(-north), incoming(north)));
+  result.w = max(result.w, fromNearby);
+}`;
+
 export const momentumShader = `${header}
 out vec4 momentum;
 
@@ -184,7 +210,8 @@ vec2 colorCapillaryForce() {
 
 void main() {
   vec4 previous = cellAt(a);
-  float age = previous.w > 0.035 ? previous.w * 0.975 : 0.0;
+  float decay = carryMomentum ? 0.991 : 0.975;
+  float age = previous.w > 0.035 ? previous.w * decay : 0.0;
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
     return;
@@ -220,11 +247,11 @@ void main() {
   v.y += liquid.w * ((ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
-  v *= ribbons ? 0.996 : 0.989;
+  v *= carryMomentum ? 0.997 : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
-  v.x *= boundary(uv + east * pixel(), east) * activation(min(age, 0.975 * sampleAt(a, east).w));
-  v.y *= boundary(uv + north * pixel(), north) * activation(min(age, 0.975 * sampleAt(a, north).w));
+  v.x *= boundary(uv + east * pixel(), east) * activation(min(age, decay * sampleAt(a, east).w));
+  v.y *= boundary(uv + north * pixel(), north) * activation(min(age, decay * sampleAt(a, north).w));
   momentum = vec4(v, heat, age);
 }`;
 

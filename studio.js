@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=17";
+import { createEngine } from "./engine.js?v=18";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=17";
+import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=18";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -40,6 +40,7 @@ const size = document.querySelector("#size");
 const strength = document.querySelector("#strength");
 const flow = document.querySelector("#flow");
 const currentPanel = document.querySelector("#current-controls");
+const carryMomentum = document.querySelector("#carry-momentum");
 const currentPattern = document.querySelector("#current-pattern");
 const currentStrength = document.querySelector("#current-strength");
 const currentReverse = document.querySelector("#current-reverse");
@@ -388,6 +389,10 @@ function updateCurrent() {
 currentPattern.addEventListener("change", updateCurrent);
 currentStrength.addEventListener("input", updateCurrent);
 currentReverse.addEventListener("change", updateCurrent);
+carryMomentum.addEventListener("change", () => {
+  engine?.configureMomentum(carryMomentum.checked);
+  schedule();
+});
 
 for (const control of liquidRanges) {
   control.addEventListener("input", () => {
@@ -541,6 +546,7 @@ function startEngine() {
       choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
     }
     showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
+    engine.configureMomentum(carryMomentum.checked);
     updateCurrent();
     engine.preset(selectedPattern, 17);
     render();
