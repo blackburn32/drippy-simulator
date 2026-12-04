@@ -32,6 +32,38 @@ float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
 }
 `;
 
+// Catmull–Rom reconstruction combines the two center weights in one
+// filtered fetch along each axis. Use it for both comb pulls and display.
+const cubicSampling = `
+void cubicAxis(float position, out vec3 taps, out vec3 weights) {
+  float center = floor(position - 0.5) + 0.5;
+  float t = position - center;
+  float t2 = t * t, t3 = t2 * t;
+  float left = -0.5 * t + t2 - 0.5 * t3;
+  float low = 1.0 - 2.5 * t2 + 1.5 * t3;
+  float high = 0.5 * t + 2.0 * t2 - 1.5 * t3;
+  float right = -0.5 * t2 + 0.5 * t3;
+  taps = vec3(center - 1.0, center + high / (low + high), center + 2.0);
+  weights = vec3(left, low + high, right);
+}
+void cubicCoordinates(vec2 point, out vec3 xs, out vec3 ys, out vec3 wx, out vec3 wy) {
+  vec2 stepSize = pixel();
+  cubicAxis(point.x / stepSize.x, xs, wx);
+  cubicAxis(point.y / stepSize.y, ys, wy);
+  xs *= stepSize.x;
+  ys *= stepSize.y;
+}
+vec4 reconstruct(sampler2D ink, vec3 xs, vec3 ys, vec3 wx, vec3 wy) {
+  vec4 result = vec4(0);
+  for (int row = 0; row < 3; row++) {
+    for (int col = 0; col < 3; col++) {
+      result += texture(ink, vec2(xs[col], ys[row])) * wx[col] * wy[row];
+    }
+  }
+  return clamp(result, 0.0, 1.0);
+}
+`;
+
 export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
@@ -283,13 +315,15 @@ void main() {
   vec2 v = texture(a, uv - center * pixel()).xy;
   vec3 laplacian = left + right + bottom + top - 4.0 * state;
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
-  v += mix(0.105, liquid.x, f.x) * laplacian.xy;
+  float combed = clamp(-cellAt(e).g, 0.0, 1.0);
+  v += mix(mix(0.105, liquid.x, f.x), 0.225, combed) * laplacian.xy;
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  v += liquid.z * faceCurvature * (f.yz - f.x);
+  float tension = liquid.z * (1.0 - 0.96 * combed);
+  v += tension * faceCurvature * (f.yz - f.x);
   if (separation > 0.0) {
-    v += clamp(colorCapillaryForce(), vec2(-0.16), vec2(0.16)) * (0.64 * liquid.z * separation);
+    v += clamp(colorCapillaryForce(), vec2(-0.16), vec2(0.16)) * (0.64 * tension * separation);
   }
   float heat = texture(a, uv - center * pixel()).z + 0.10 * laplacian.z;
   float heater = exp(-23.0 * (uv.x - 0.55) * (uv.x - 0.55));
@@ -309,7 +343,7 @@ void main() {
   if (carryMomentum) {
     // Brush strokes leave a small local drive in the two spare ink channels.
     // It sustains the user's eddies after they release the brush.
-    v += preserveVortices() + 0.023 * cellAt(e).ba;
+    v += preserveVortices() * (1.0 - 0.85 * combed) + 0.023 * cellAt(e).ba;
   }
   v *= carryMomentum ? 0.9994 : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
@@ -391,11 +425,13 @@ Ink flux(vec2 cell, vec2 axis) {
     slopeB = minmod(2.0 * slopeB, 0.5 * (backB + aheadB));
   }
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
-  float volumeFlux = fullCanvas ? 0.0 : influence * (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
+  float combed = clamp(-min(sampleAt(b, cell).g, sampleAt(b, cell + axis).g), 0.0, 1.0);
+  float diffusion = influence * (1.0 - 0.95 * combed);
+  float volumeFlux = fullCanvas ? 0.0 : diffusion * (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
   Ink donor = left;
   if (volumeFlux < 0.0) donor = right;
   float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
-  float mixing = influence * liquid.y * (1.0 - abs(speed)) * min(leftMass, rightMass);
+  float mixing = diffusion * liquid.y * (1.0 - abs(speed)) * min(leftMass, rightMass);
   vec4 first = speed * (upwind.a + correction * slopeA) + transport * donor.a
       + mixing * (left.a / max(0.001, leftMass) - right.a / max(0.001, rightMass));
   float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b
@@ -423,6 +459,7 @@ void main() {
   pigmentA = mass / cap;
   vec2 center = vec2(outward.x + west, outward.y + south) * 0.5;
   float film = texture(b, uv - center * pixel()).g;
+  if (film < 0.0) film *= 0.999;
   pigmentB = vec4(fifth / cap, film, cellAt(b).ba);
   if (fullCanvas) {
     float occupied = phase(pigmentA, pigmentB.r);
@@ -523,7 +560,8 @@ void main() {
     filmState = vec4(0);
     return;
   }
-  float mobility = influence * mass * (1.0 - mass);
+  float combed = clamp(-fifth.g, 0.0, 1.0);
+  float mobility = influence * mass * (1.0 - mass) * (1.0 - 0.90 * combed);
   float opening = 0.0;
   float wetting = smoothstep(0.48, 0.96, separation);
   if (wetting > 0.0) {
@@ -535,13 +573,13 @@ void main() {
   }
   // Remember whether a gap is opening so a one-frame change in strain
   // cannot repeatedly toggle the visible edge.
-  float strain = mix(fifth.g, opening, opening > fifth.g ? 0.15 : 0.055);
-  filmState = vec4(strain, 0, 0, 0);
+  float strain = mix(max(0.0, fifth.g), opening, opening > fifth.g ? 0.15 : 0.055);
   float film = wetting * smoothstep(0.22, 0.67, strain);
   float credit = mobility * (1.0 - 0.98 * film);
   float reaction = ribbons ? 0.36 : 0.42;
   float regularization = reaction * mobility * (2.0 * mass - 1.0) * (1.0 - 0.72 * film);
-  float drainage = 0.29 * influence * film * mass;
+  float drainage = 0.29 * influence * film * mass * (1.0 - combed);
+  filmState = vec4(fifth.g < 0.0 ? fifth.g : strain, 0, 0, 0);
   result = vec4(mass, credit, regularization, drainage);
 }`;
 
@@ -596,6 +634,7 @@ uniform vec2 point, motion;
 uniform float radius, strength;
 uniform int tool, ink;
 ${brushMap}
+${cubicSampling}
 void main() {
   vec2 scale = vec2(4.0 / 3.0, 1.0);
   vec2 offset = (uv - point) * scale;
@@ -633,11 +672,38 @@ void main() {
     float blend = 0.65 * strength * weight * step(0.0001, phase(sumA, sumB));
     pigmentA = mix(pigmentA, sumA * amount, blend);
     pigmentB.r = mix(pigmentB.r, sumB * amount, blend);
-  } else if (weight > 0.0) {
+  } else if (tool == 8 && weight > 0.0 && dot(motion, motion) > 0.0) {
+    vec2 axis = normalize(motion);
+    float along = dot(offset, axis) / radius;
+    float across = dot(offset, vec2(-axis.y, axis.x)) / radius;
+    float tooth = smoothstep(0.36, 0.91, 0.5 + 0.5 * cos(across * 15.70796325));
+    float edge = (1.0 - smoothstep(0.52, 0.99, abs(along)))
+               * (1.0 - smoothstep(0.52, 0.99, abs(across)))
+               * (1.0 - smoothstep(0.83, 1.0, r / radius));
+    vec2 shift = motion * strength * (4.2 * tooth * edge);
+    if (dot(shift, shift) > 0.00000001) {
+      vec2 displaced = uv - shift / scale;
+      vec3 xs, ys, wx, wy;
+      cubicCoordinates(displaced, xs, ys, wx, wy);
+      pigmentA = reconstruct(a, xs, ys, wx, wy);
+      pigmentB.r = reconstruct(b, xs, ys, wx, wy).r;
+      float total = phase(pigmentA, pigmentB.r);
+      if (fullCanvas) fillPigments(pigmentA, pigmentB.r);
+      else {
+        pigmentA /= max(1.0, total);
+        pigmentB.r /= max(1.0, total);
+      }
+      pigmentB.g = min(pigmentB.g, -0.98 * edge);
+      velocity.xy *= 1.0 - 0.74 * edge;
+      if (carryMomentum) velocity.xy += shift * 5.0;
+      if (carryMomentum) wake = clamp(wake + 0.27 * shift, vec2(-0.26), vec2(0.26));
+    }
+  } else if (weight > 0.0 && tool != 8) {
     vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
     vec2 displaced = point + source / scale;
     pigmentA = texture(a, displaced);
     pigmentB = texture(b, displaced);
+    pigmentB.g = mix(pigmentB.g, max(0.0, pigmentB.g), min(1.0, 4.0 * weight));
     velocity = texture(c, displaced);
     if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
     // The map moves the material immediately and leaves momentum behind.
@@ -647,36 +713,14 @@ void main() {
   }
   pigmentB.ba = wake;
   float contact = 1.0 - smoothstep(0.70 * radius, 1.16 * radius, r);
-  velocity.w = max(history, tool == 9 ? 0.0 : contact);
+  velocity.w = max(history, tool == 9 || (tool == 8 && !carryMomentum) ? 0.0 : contact);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
 
 export const waxDisplayShader = `${header}
 uniform vec3 palette[6];
 out vec4 color;
-
-// Catmull–Rom reconstruction combines the two center weights in one
-// filtered fetch along each axis.
-void cubicAxis(float position, out vec3 taps, out vec3 weights) {
-  float center = floor(position - 0.5) + 0.5;
-  float t = position - center;
-  float t2 = t * t, t3 = t2 * t;
-  float left = -0.5 * t + t2 - 0.5 * t3;
-  float low = 1.0 - 2.5 * t2 + 1.5 * t3;
-  float high = 0.5 * t + 2.0 * t2 - 1.5 * t3;
-  float right = -0.5 * t2 + 0.5 * t3;
-  taps = vec3(center - 1.0, center + high / (low + high), center + 2.0);
-  weights = vec3(left, low + high, right);
-}
-vec4 reconstruct(sampler2D ink, vec3 xs, vec3 ys, vec3 wx, vec3 wy) {
-  vec4 result = vec4(0);
-  for (int row = 0; row < 3; row++) {
-    for (int col = 0; col < 3; col++) {
-      result += texture(ink, vec2(xs[col], ys[row])) * wx[col] * wy[row];
-    }
-  }
-  return clamp(result, 0.0, 1.0);
-}
+${cubicSampling}
 
 void main() {
   vec4 first = texture(a, uv);
@@ -685,11 +729,7 @@ void main() {
   float dominant = max(max(first.x, first.y), max(max(first.z, first.w), fifth));
   if (total > 0.002 && (total < 0.998 || dominant < total - 0.002)) {
     vec3 xs, ys, wx, wy;
-    vec2 stepSize = pixel();
-    cubicAxis(uv.x / stepSize.x, xs, wx);
-    cubicAxis(uv.y / stepSize.y, ys, wy);
-    xs *= stepSize.x;
-    ys *= stepSize.y;
+    cubicCoordinates(uv, xs, ys, wx, wy);
     first = reconstruct(a, xs, ys, wx, wy);
     fifth = reconstruct(b, xs, ys, wx, wy).r;
     total = phase(first, fifth);

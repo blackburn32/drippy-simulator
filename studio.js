@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=21";
+import { createEngine } from "./engine.js?v=22";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=21";
+import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=22";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -20,7 +20,7 @@ const lavaHelp = {
   drop: "Add a drop of colored wax.",
   smudge: "Drag to pull the liquid in the direction of your stroke.",
   swirl: "Drag to stir the wax and the surrounding liquid.",
-  comb: "Drag to pull parallel currents through the liquid.",
+  comb: "Drag to pull sharp, parallel strands through the liquid.",
   blend: "Brush where colors meet to mix them. Raise Color mixing for a lasting blend.",
 };
 
@@ -193,7 +193,7 @@ function flush(seconds = 0) {
   frame = 0;
   if (!engine) return;
   for (const stamp of pending) engine.brush(...stamp);
-  if ((!playing || !flowAmount) && pending.some(([mode]) => mode >= 6 && mode <= 8)) engine.settleBrush();
+  if ((!playing || !flowAmount) && pending.some(([mode]) => mode === 6 || mode === 7)) engine.settleBrush();
   pending.length = 0;
   if (playing && flowAmount && seconds) engine.advance(seconds, flowAmount);
   render();
@@ -276,7 +276,7 @@ function continueStroke(point) {
   const dx = (point[0] - stroke.last[0]) * 4 / 3;
   const dy = point[1] - stroke.last[1];
   const distance = Math.hypot(dx, dy);
-  const spacing = stroke.radius * (stroke.mode === 5 ? 0.6 : 0.23);
+  const spacing = stroke.radius * (stroke.mode === 5 ? 0.6 : stroke.mode === 8 && usesFluid() ? 0.14 : 0.23);
   const steps = Math.min(50, Math.floor(distance / spacing));
   if (!steps) return;
   const step = [dx * spacing / distance, dy * spacing / distance];
