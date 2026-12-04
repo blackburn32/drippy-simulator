@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=29";
+} from "./lava-shaders.js?v=30";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -53,7 +53,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
   const brushProgram = compileProgram(brushShader, [
-    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "fullCanvas", "toolFlow",
+    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "fullCanvas", "toolFlow", "separation",
   ]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
 

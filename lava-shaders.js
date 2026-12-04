@@ -68,6 +68,18 @@ vec4 reconstruct(sampler2D ink, vec3 xs, vec3 ys, vec3 wx, vec3 wy) {
 }
 `;
 
+const pigmentRanking = `
+vec2 strongestTwo(vec2 strongest, float candidate) {
+  return vec2(max(strongest.x, candidate), max(strongest.y, min(strongest.x, candidate)));
+}
+vec2 leadingPigments(vec4 first, float fifth) {
+  vec2 strongest = vec2(max(first.x, first.y), min(first.x, first.y));
+  strongest = strongestTwo(strongest, first.z);
+  strongest = strongestTwo(strongest, first.w);
+  return strongestTwo(strongest, fifth);
+}
+`;
+
 export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
@@ -641,6 +653,7 @@ uniform float radius, strength, toolFlow;
 uniform int tool, ink;
 ${brushMap}
 ${cubicSampling}
+${pigmentRanking}
 
 void pullPigments(vec2 point) {
   vec3 xs, ys, wx, wy;
@@ -652,6 +665,21 @@ void pullPigments(vec2 point) {
   pigmentA /= divisor;
   pigmentB.r /= divisor;
   if (fullCanvas && total <= 0.001) fillPigments(pigmentA, pigmentB.r);
+}
+
+void resolveCombPigments() {
+  float total = phase(pigmentA, pigmentB.r);
+  vec2 leaders = leadingPigments(pigmentA, pigmentB.r) / max(total, 0.001);
+  // Repeated remapping can accumulate traces of several inks in one cell.
+  // Compress that mixture while leaving two-color boundaries alone.
+  float crowding = smoothstep(0.055, 0.19, 1.0 - leaders.x - leaders.y);
+  float confidence = smoothstep(0.02, 0.20, leaders.x - leaders.y);
+  float amount = 0.36 * separation * crowding * confidence;
+  vec4 firstSquared = pigmentA * pigmentA;
+  float fifthSquared = pigmentB.r * pigmentB.r;
+  float mass = total / max(0.000001, phase(firstSquared, fifthSquared));
+  pigmentA = mix(pigmentA, firstSquared * mass, amount);
+  pigmentB.r = mix(pigmentB.r, fifthSquared * mass, amount);
 }
 
 void main() {
@@ -687,6 +715,7 @@ void main() {
     vec2 shift = motion * strength * (mix(4.2, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
       pullPigments(uv - shift / scale);
+      resolveCombPigments();
       pigmentB.g = mix(min(pigmentB.g, -0.98 * edge), max(0.0, pigmentB.g), wake);
       velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
     }
@@ -719,10 +748,7 @@ export const waxDisplayShader = `${header}
 uniform vec3 palette[6];
 out vec4 color;
 ${cubicSampling}
-
-vec2 strongestTwo(vec2 strongest, float candidate) {
-  return vec2(max(strongest.x, candidate), max(strongest.y, min(strongest.x, candidate)));
-}
+${pigmentRanking}
 
 // At tight bends and ridges, the second difference measures how much the
 // pigment changes inside a grid cell. Give those details fractional coverage.
@@ -734,10 +760,7 @@ vec4 ridgeWidth(sampler2D field, vec4 center) {
 
 void sharpenBoundary(vec4 first, float fifth, vec4 ridge, float ridgeFifth,
                      out vec4 coverage, out float coverageFifth) {
-  vec2 strongest = vec2(max(first.x, first.y), min(first.x, first.y));
-  strongest = strongestTwo(strongest, first.z);
-  strongest = strongestTwo(strongest, first.w);
-  strongest = strongestTwo(strongest, fifth);
+  vec2 strongest = leadingPigments(first, fifth);
   float midpoint = 0.5 * (strongest.x + strongest.y);
   vec4 margin = first - midpoint;
   float marginFifth = fifth - midpoint;
@@ -748,8 +771,6 @@ void sharpenBoundary(vec4 first, float fifth, vec4 ridge, float ridgeFifth,
   vec4 edge = smoothstep(-aa, aa, margin);
   float edgeFifth = smoothstep(-aaFifth, aaFifth, marginFifth);
 
-  // Gradual changes in pigment stay blended. Concentration changes across
-  // a defined interface get sharper as the liquids become less miscible.
   vec4 rates = fwidth(first);
   float rate = max(max(max(rates.x, rates.y), max(rates.z, rates.w)), fwidth(fifth));
   vec2 gridPerPixel = fwidth(uv) * vec2(textureSize(a, 0));
@@ -763,6 +784,25 @@ void sharpenBoundary(vec4 first, float fifth, vec4 ridge, float ridgeFifth,
   float primaryFifth = smoothstep(floorWeight, strongest.x, fifth);
   coverage = mix(pow(first, vec4(exponent)) * mix(vec4(1.0), primary, 0.94 * separation), edge, sharpness);
   coverageFifth = mix(pow(fifth, exponent) * mix(1.0, primaryFifth, 0.94 * separation), edgeFifth, sharpness);
+
+  // Use the leading phase in crowded or diffuse mixtures, with a narrow
+  // transition where phases trade places. A small fixed bias resolves ties.
+  float crowded = smoothstep(0.055, 0.18, 1.0 - strongest.x - strongest.y);
+  float diffuse = smoothstep(0.10, 0.32, strongest.y) * (1.0 - smoothstep(0.06, 0.19, slope));
+  float resolve = separation * max(crowded, diffuse);
+  vec4 biasedFirst = first + vec4(0.0, 0.0012, 0.0024, 0.0036);
+  float biasedFifth = fifth + 0.0048;
+  vec2 leaders = leadingPigments(biasedFirst, biasedFifth);
+  float divider = 0.5 * (leaders.x + leaders.y);
+  vec4 narrow = max(vec4(0.00035), 0.9 * fwidth(margin) + min(0.13 * ridge, 0.018));
+  float narrowFifth = max(0.00035, 0.9 * fwidth(marginFifth) + min(0.018, 0.13 * ridgeFifth));
+  vec4 resolved = smoothstep(-narrow, narrow, biasedFirst - divider);
+  float resolvedFifth = smoothstep(-narrowFifth, narrowFifth, biasedFifth - divider);
+  // Match the scale of the original coverage before mixing the two.
+  float originalMass = phase(coverage, coverageFifth);
+  float resolvedScale = originalMass / max(0.001, phase(resolved, resolvedFifth));
+  coverage = mix(coverage, resolved * resolvedScale, resolve);
+  coverageFifth = mix(coverageFifth, resolvedFifth * resolvedScale, resolve);
 }
 
 void main() {
