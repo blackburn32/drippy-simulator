@@ -694,9 +694,8 @@ void main() {
         pigmentB.r /= max(1.0, total);
       }
       pigmentB.g = min(pigmentB.g, -0.98 * edge);
-      velocity.xy *= 1.0 - 0.74 * edge;
-      if (carryMomentum) velocity.xy += shift * 5.0;
-      if (carryMomentum) wake = clamp(wake + 0.27 * shift, vec2(-0.26), vec2(0.26));
+      velocity.xy *= 1.0 - 0.92 * edge;
+      wake *= 1.0 - 0.92 * edge;
     }
   } else if (weight > 0.0 && tool != 8) {
     vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
@@ -713,7 +712,7 @@ void main() {
   }
   pigmentB.ba = wake;
   float contact = 1.0 - smoothstep(0.70 * radius, 1.16 * radius, r);
-  velocity.w = max(history, tool == 9 || (tool == 8 && !carryMomentum) ? 0.0 : contact);
+  velocity.w = max(history, tool == 8 || tool == 9 ? 0.0 : contact);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
 

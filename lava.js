@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=22";
+} from "./lava-shaders.js?v=23";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -274,9 +274,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function brush(mode, point, motion, radius, strength, ink) {
-    if (mode !== 9) {
+    if (mode !== 8 && mode !== 9) {
       if (carryMomentum) carryRunning = true;
-      else if (mode !== 8) remainingSteps = localSteps;
+      else remainingSteps = localSteps;
     }
     run(brushProgram, next.all, current.fields, u => {
       gl.uniform2fv(u.point, point);
