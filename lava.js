@@ -1,7 +1,7 @@
 import {
   brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=16";
+} from "./lava-shaders.js?v=17";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -25,17 +25,17 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const seed = compileProgram(seedShader, ["ribbons"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
-  const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation"]);
+  const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation", "currentFlow"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
-  const pressure = compileProgram(pressureShader, ["a", "b", "c"]);
-  const project = compileProgram(projectShader, ["a", "b"]);
-  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
+  const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
+  const project = compileProgram(projectShader, ["a", "b", "currentFlow"]);
+  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid", "currentFlow"]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
-  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation"]);
-  const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation"]);
+  const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation", "currentFlow"]);
+  const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation", "currentFlow"]);
   const reduce = compileProgram(sumShader, ["a"]);
-  const refine = compileProgram(refineShader, [...textureNames, "separation"]);
-  const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink"]);
+  const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
+  const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow"]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation"]);
 
   let current = state();
@@ -65,6 +65,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let ribbons = false;
   let separation = 0;
   const liquid = new Float32Array(4);
+  const currentFlow = new Float32Array(2);
   configure(liquidDefaults[LAVA_PATTERN]);
 
   function configure({ viscosity, mixing, tension, buoyancy }) {
@@ -73,6 +74,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
     const diffusion = 0.012 * separation + 0.00075 * mixing * (1 - 0.91 * separation);
     liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
+  }
+
+  function configureCurrent(pattern, strength) {
+    currentFlow[0] = pattern;
+    currentFlow[1] = pattern === 0 ? 0 : strength;
   }
 
   function framebuffer(textures) {
@@ -117,6 +123,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.ribbons) gl.uniform1i(program.uniforms.ribbons, Number(ribbons));
     if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
+    if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -191,13 +198,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function advance(seconds, amount) {
-    if (!remainingSteps) return;
+    const circulating = currentFlow[1] !== 0;
+    if (!remainingSteps && !circulating) return;
     const stepsPerSecond = (width / 192) * (22 + 83 * amount);
     accumulator = Math.min(4, accumulator + seconds * stepsPerSecond);
-    while (accumulator >= 1 && remainingSteps > 0) {
+    while (accumulator >= 1 && (remainingSteps > 0 || circulating)) {
       step();
       accumulator -= 1;
-      remainingSteps -= 1;
+      if (remainingSteps > 0) remainingSteps -= 1;
     }
   }
 
@@ -236,8 +244,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   return {
-    reset, advance, brush, snapshot, restore, configure,
-    get moving() { return remainingSteps > 0; },
+    reset, advance, brush, snapshot, restore, configure, configureCurrent,
+    get moving() { return remainingSteps > 0 || currentFlow[1] !== 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),
     render: colors => run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors)),

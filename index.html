@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#131313">
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
-  <link rel="stylesheet" href="./studio.css?v=11">
-  <script type="module" src="./studio.js?v=16"></script>
+  <link rel="stylesheet" href="./studio.css?v=17">
+  <script type="module" src="./studio.js?v=17"></script>
 </head>
 <body>
   <div class="shell">
@@ -92,8 +92,23 @@
           <input id="size" type="range" min="5" max="100" value="38">
           <label for="strength">Strength <output id="strength-value" for="strength">58%</output></label>
           <input id="strength" type="range" min="5" max="100" value="58">
-          <label for="flow">Flow <output id="flow-value" for="flow">65%</output></label>
+          <label for="flow">Flow speed <output id="flow-value" for="flow">65%</output></label>
           <input id="flow" type="range" min="0" max="100" value="65">
+          <div id="current-controls" class="current-controls" hidden>
+            <label for="current-pattern">Current</label>
+            <select id="current-pattern">
+              <option value="0">Off</option>
+              <option value="1">Horizontal sweep</option>
+              <option value="2">Vertical sweep</option>
+              <option value="3">Central vortex</option>
+              <option value="4">Twin eddies</option>
+            </select>
+            <div id="current-parameters" hidden>
+              <label for="current-strength">Current strength <output id="current-strength-value" for="current-strength">45%</output></label>
+              <input id="current-strength" type="range" min="0" max="100" value="45">
+              <label class="check-control" for="current-reverse"><input id="current-reverse" type="checkbox">Reverse direction</label>
+            </div>
+          </div>
         </section>
       </aside>
     </main>

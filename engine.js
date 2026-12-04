@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=15";
-import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=16";
+import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=17";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -186,6 +186,7 @@ export function createEngine(canvas, width) {
     supportsLava: Boolean(lava),
     get moving() { return !usingLava || lava.moving; },
     configureLiquid: settings => lava?.configure(settings),
+    configureCurrent: (pattern, strength) => lava?.configureCurrent(pattern, strength),
     advance: (seconds, amount) => { if (usingLava) lava.advance(seconds, amount); },
     settleBrush: () => { if (usingLava) lava.settleBrush(); },
   };

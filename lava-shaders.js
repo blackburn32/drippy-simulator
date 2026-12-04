@@ -8,6 +8,7 @@ uniform sampler2D a, b, c, d, e, f, g;
 uniform bool ribbons;
 uniform vec4 liquid;
 uniform float separation;
+uniform vec2 currentFlow;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
@@ -15,7 +16,9 @@ vec4 cellAt(sampler2D field) { return texelFetch(field, ivec2(gl_FragCoord.xy), 
 float phase(vec4 first, float fifth) { return dot(first, vec4(1.0)) + fifth; }
 float wax(vec2 cell) { return phase(sampleAt(a, cell), sampleAt(b, cell).r); }
 float boundary(vec2 position, vec2 axis) { return float(dot(position, axis) < 1.0); }
-float activation(float age) { return smoothstep(0.035, 0.30, age); }
+float activation(float age) {
+  return max(smoothstep(0.035, 0.30, age), smoothstep(0.0, 0.30, abs(currentFlow.y)));
+}
 float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
   return activation(min(sampleAt(velocity, position).w, sampleAt(velocity, position + delta).w));
 }
@@ -138,6 +141,29 @@ void main() {
 export const momentumShader = `${header}
 out vec4 momentum;
 
+float currentStream(vec2 position) {
+  vec2 p = position - 0.5;
+  vec2 wall = sin(3.14159265 * position);
+  float envelope = wall.x * wall.y;
+  int pattern = int(currentFlow.x);
+  float shape = 0.0;
+  if (pattern == 1) shape = 0.32 * p.y;
+  else if (pattern == 2) shape = -0.42 * p.x;
+  else if (pattern == 3) shape = -0.105;
+  else if (pattern == 4) shape = 0.35 * p.x;
+  return shape * envelope * envelope;
+}
+
+vec2 drivenCurrent() {
+  // The discrete curl circulates inside the closed tray.
+  vec2 h = pixel();
+  vec2 corner = uv + h * 0.5;
+  float stream = currentStream(corner);
+  vec2 target = vec2(stream - currentStream(corner - h * north),
+                     currentStream(corner - h * east) - stream) / h.y;
+  return clamp(currentFlow.y * target, vec2(-0.34), vec2(0.34));
+}
+
 float curvature(vec2 cell) {
   vec2 normal = sampleAt(b, cell).xy;
   vec2 tangent = vec2(-normal.y, normal.x) * inversesqrt(dot(normal, normal) + 0.01);
@@ -158,8 +184,8 @@ vec2 colorCapillaryForce() {
 
 void main() {
   vec4 previous = cellAt(a);
-  float age = previous.w * 0.975;
-  if (age <= 0.035) {
+  float age = previous.w > 0.035 ? previous.w * 0.975 : 0.0;
+  if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
     return;
   }
@@ -195,6 +221,7 @@ void main() {
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
   v *= ribbons ? 0.996 : 0.989;
+  if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east) * activation(min(age, 0.975 * sampleAt(a, east).w));
   v.y *= boundary(uv + north * pixel(), north) * activation(min(age, 0.975 * sampleAt(a, north).w));
@@ -286,7 +313,7 @@ Ink flux(vec2 cell, vec2 axis) {
 }
 
 void main() {
-  if (cellAt(c).w <= 0.035) {
+  if (activation(cellAt(c).w) <= 0.0) {
     pigmentA = cellAt(a);
     pigmentB = cellAt(b);
     return;
@@ -356,7 +383,7 @@ Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide, float influence
 
 void main() {
   velocity = cellAt(c);
-  if (velocity.w <= 0.035) {
+  if (activation(velocity.w) <= 0.0) {
     pigmentA = cellAt(a);
     pigmentB = cellAt(b);
     return;
@@ -479,6 +506,7 @@ void main() {
   velocity = cellAt(c);
   if (r >= radius * 1.16) return;
   float history = velocity.w;
+  if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
     float coverage = 1.0 - smoothstep(drop - pixel().y, drop + pixel().y, r);
@@ -506,6 +534,7 @@ void main() {
     pigmentA = texture(a, displaced);
     pigmentB = texture(b, displaced);
     velocity = texture(c, displaced);
+    if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
     // The map moves the material immediately and leaves momentum behind.
     velocity.xy += (offset - source) * (tool == 8 ? 44.0 : 32.0);
   }

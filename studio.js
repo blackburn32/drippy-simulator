@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=16";
+import { createEngine } from "./engine.js?v=17";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=16";
+import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=17";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -39,6 +39,11 @@ const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
 const size = document.querySelector("#size");
 const strength = document.querySelector("#strength");
 const flow = document.querySelector("#flow");
+const currentPanel = document.querySelector("#current-controls");
+const currentPattern = document.querySelector("#current-pattern");
+const currentStrength = document.querySelector("#current-strength");
+const currentReverse = document.querySelector("#current-reverse");
+const currentParameters = document.querySelector("#current-parameters");
 const liquidPanel = document.querySelector("#liquid-settings");
 const liquidRanges = Array.from(liquidPanel.querySelectorAll("[data-liquid]"));
 const liquidSettings = Object.fromEntries(Object.entries(liquidDefaults).map(([pattern, defaults]) => [pattern, { ...defaults }]));
@@ -121,6 +126,7 @@ function showPattern(pattern) {
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
   updateHelp();
   showLiquidSettings();
+  currentPanel.hidden = !usesFluid();
 }
 
 function reflectRange(control) {
@@ -369,6 +375,20 @@ for (const control of [size, strength, flow]) {
   update();
 }
 
+function updateCurrent() {
+  const pattern = Number(currentPattern.value);
+  const strength = Number(currentStrength.value) / 100;
+  currentParameters.hidden = pattern === 0;
+  reflectRange(currentStrength);
+  engine?.configureCurrent(pattern, currentReverse.checked ? -strength : strength);
+  lastAnimation = 0;
+  schedule();
+}
+
+currentPattern.addEventListener("change", updateCurrent);
+currentStrength.addEventListener("input", updateCurrent);
+currentReverse.addEventListener("change", updateCurrent);
+
 for (const control of liquidRanges) {
   control.addEventListener("input", () => {
     const settings = liquidSettings[selectedPattern];
@@ -521,6 +541,7 @@ function startEngine() {
       choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
     }
     showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
+    updateCurrent();
     engine.preset(selectedPattern, 17);
     render();
     schedule();
