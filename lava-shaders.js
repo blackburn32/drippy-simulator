@@ -34,7 +34,7 @@ float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
 `;
 
 // Catmull–Rom reconstruction combines the two center weights in one
-// filtered fetch along each axis. Use it for both comb pulls and display.
+// filtered fetch along each axis.
 const cubicSampling = `
 void cubicAxis(float position, out vec3 taps, out vec3 weights) {
   float center = floor(position - 0.5) + 0.5;
@@ -636,6 +636,19 @@ uniform float radius, strength, toolFlow;
 uniform int tool, ink;
 ${brushMap}
 ${cubicSampling}
+
+void pullPigments(vec2 point) {
+  vec3 xs, ys, wx, wy;
+  cubicCoordinates(point, xs, ys, wx, wy);
+  pigmentA = reconstruct(a, xs, ys, wx, wy);
+  pigmentB.r = reconstruct(b, xs, ys, wx, wy).r;
+  float total = phase(pigmentA, pigmentB.r);
+  float divisor = fullCanvas && total > 0.001 ? total : max(1.0, total);
+  pigmentA /= divisor;
+  pigmentB.r /= divisor;
+  if (fullCanvas && total <= 0.001) fillPigments(pigmentA, pigmentB.r);
+}
+
 void main() {
   vec2 scale = vec2(4.0 / 3.0, 1.0);
   vec2 offset = (uv - point) * scale;
@@ -681,25 +694,15 @@ void main() {
                * (1.0 - smoothstep(0.83, 1.0, r / radius));
     vec2 shift = motion * strength * (mix(4.2, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
-      vec2 displaced = uv - shift / scale;
-      vec3 xs, ys, wx, wy;
-      cubicCoordinates(displaced, xs, ys, wx, wy);
-      pigmentA = reconstruct(a, xs, ys, wx, wy);
-      pigmentB.r = reconstruct(b, xs, ys, wx, wy).r;
-      float total = phase(pigmentA, pigmentB.r);
-      if (fullCanvas) fillPigments(pigmentA, pigmentB.r);
-      else {
-        pigmentA /= max(1.0, total);
-        pigmentB.r /= max(1.0, total);
-      }
+      pullPigments(uv - shift / scale);
       pigmentB.g = mix(min(pigmentB.g, -0.98 * edge), max(0.0, pigmentB.g), wake);
       velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
     }
   } else if (weight > 0.0 && tool != 8) {
     vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
     vec2 displaced = point + source / scale;
-    pigmentA = texture(a, displaced);
-    pigmentB = texture(b, displaced);
+    pullPigments(displaced);
+    pigmentB.g = texture(b, displaced).g;
     pigmentB.g = mix(pigmentB.g, max(0.0, pigmentB.g), min(1.0, 4.0 * weight));
     velocity = texture(c, displaced);
     if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
@@ -725,6 +728,37 @@ uniform vec3 palette[6];
 out vec4 color;
 ${cubicSampling}
 
+vec2 strongestTwo(vec2 strongest, float candidate) {
+  return vec2(max(strongest.x, candidate), max(strongest.y, min(strongest.x, candidate)));
+}
+
+void sharpenBoundary(vec4 first, float fifth, out vec4 coverage, out float coverageFifth) {
+  vec2 strongest = vec2(max(first.x, first.y), min(first.x, first.y));
+  strongest = strongestTwo(strongest, first.z);
+  strongest = strongestTwo(strongest, first.w);
+  strongest = strongestTwo(strongest, fifth);
+  float midpoint = 0.5 * (strongest.x + strongest.y);
+  vec4 margin = first - midpoint;
+  float marginFifth = fifth - midpoint;
+
+  // Keep a screen-pixel-wide transition even when the artwork is scaled.
+  vec4 aa = max(vec4(0.001), 0.85 * fwidth(margin));
+  float aaFifth = max(0.001, 0.85 * fwidth(marginFifth));
+  vec4 edge = smoothstep(-aa, aa, margin);
+  float edgeFifth = smoothstep(-aaFifth, aaFifth, marginFifth);
+
+  // Gradual changes in pigment stay blended. Concentration changes across
+  // a defined interface get sharper as the liquids become less miscible.
+  vec4 rates = fwidth(first);
+  float rate = max(max(max(rates.x, rates.y), max(rates.z, rates.w)), fwidth(fifth));
+  vec2 gridPerPixel = fwidth(uv) * vec2(textureSize(a, 0));
+  float slope = rate / max(0.001, max(gridPerPixel.x, gridPerPixel.y));
+  float sharpness = 0.97 * separation * smoothstep(0.065, 0.28, slope);
+  float exponent = 1.0 + 1.40 * separation;
+  coverage = mix(pow(first, vec4(exponent)), edge, sharpness);
+  coverageFifth = mix(pow(fifth, exponent), edgeFifth, sharpness);
+}
+
 void main() {
   vec4 first = texture(a, uv);
   float fifth = texture(b, uv).r;
@@ -737,9 +771,9 @@ void main() {
     fifth = reconstruct(b, xs, ys, wx, wy).r;
     total = phase(first, fifth);
   }
-  float exponent = 1.0 + 1.40 * separation;
-  vec4 crisp = pow(max(first, vec4(0.0)), vec4(exponent));
-  float crispFifth = pow(max(0.0, fifth), exponent);
+  vec4 crisp;
+  float crispFifth;
+  sharpenBoundary(max(first, vec4(0.0)) / max(0.001, total), max(0.0, fifth) / max(0.001, total), crisp, crispFifth);
   vec3 material = (palette[0] * crisp.x + palette[1] * crisp.y + palette[2] * crisp.z
                  + palette[3] * crisp.w + palette[4] * crispFifth) / max(phase(crisp, crispFifth), 0.001);
   if (fullCanvas) {
