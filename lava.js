@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=26";
+} from "./lava-shaders.js?v=27";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -10,22 +10,23 @@ export const MONO_PATTERN = 12;
 export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
 export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN
   || pattern === RIBBONS_PATTERN || pattern === MONO_PATTERN;
-const patternDefaults = { viscosity: 72, mixing: 18, tension: 30, buoyancy: 29 };
+const colorDefaults = { viscosity: 45, mixing: 0 };
+const patternDefaults = { ...colorDefaults, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
   1: patternDefaults,
   2: patternDefaults,
   3: patternDefaults,
   4: patternDefaults,
   0: patternDefaults,
-  [LAVA_PATTERN]: { viscosity: 61, mixing: 12, tension: 68, buoyancy: 50 },
-  [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
-  [MONO_PATTERN]: { ...patternDefaults, mixing: 0 },
+  [LAVA_PATTERN]: { ...colorDefaults, tension: 68, buoyancy: 50 },
+  [RIBBONS_PATTERN]: { ...colorDefaults, tension: 23, buoyancy: 50 },
+  [MONO_PATTERN]: patternDefaults,
 };
 
 const localSteps = 150;
 
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
-  const width = displayWidth >= 1000 ? 224 : 160;
+  const width = displayWidth >= 1000 ? 256 : 192;
   const height = width * 3 / 4;
   const carrySteps = Math.round(640 * width / 192);
   const textureNames = ["a", "b", "c", "d", "e", "f", "g"];

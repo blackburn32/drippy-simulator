@@ -732,7 +732,16 @@ vec2 strongestTwo(vec2 strongest, float candidate) {
   return vec2(max(strongest.x, candidate), max(strongest.y, min(strongest.x, candidate)));
 }
 
-void sharpenBoundary(vec4 first, float fifth, out vec4 coverage, out float coverageFifth) {
+// At tight bends and ridges, the second difference measures how much the
+// pigment changes inside a grid cell. Give those details fractional coverage.
+vec4 ridgeWidth(sampler2D field, vec4 center) {
+  vec4 across = sampleAt(field, -east) + sampleAt(field, east) - 2.0 * center;
+  vec4 along = sampleAt(field, -north) + sampleAt(field, north) - 2.0 * center;
+  return 0.28 * max(abs(across), abs(along));
+}
+
+void sharpenBoundary(vec4 first, float fifth, vec4 ridge, float ridgeFifth,
+                     out vec4 coverage, out float coverageFifth) {
   vec2 strongest = vec2(max(first.x, first.y), min(first.x, first.y));
   strongest = strongestTwo(strongest, first.z);
   strongest = strongestTwo(strongest, first.w);
@@ -741,9 +750,9 @@ void sharpenBoundary(vec4 first, float fifth, out vec4 coverage, out float cover
   vec4 margin = first - midpoint;
   float marginFifth = fifth - midpoint;
 
-  // Keep a screen-pixel-wide transition even when the artwork is scaled.
-  vec4 aa = max(vec4(0.001), 0.85 * fwidth(margin));
-  float aaFifth = max(0.001, 0.85 * fwidth(marginFifth));
+  // Resolve broad contours at output-pixel scale and smooth cell-sized ridges.
+  vec4 aa = max(vec4(0.001), 0.85 * fwidth(margin) + ridge);
+  float aaFifth = max(0.001, 0.85 * fwidth(marginFifth) + ridgeFifth);
   vec4 edge = smoothstep(-aa, aa, margin);
   float edgeFifth = smoothstep(-aaFifth, aaFifth, marginFifth);
 
@@ -764,7 +773,13 @@ void main() {
   float fifth = texture(b, uv).r;
   float total = phase(first, fifth);
   float dominant = max(max(first.x, first.y), max(max(first.z, first.w), fifth));
+  vec4 ridge = vec4(0.0);
+  float ridgeFifth = 0.0;
   if (total > 0.002 && (total < 0.998 || dominant < total - 0.002)) {
+    if (separation > 0.0 && dominant < total - 0.002) {
+      ridge = ridgeWidth(a, first);
+      ridgeFifth = ridgeWidth(b, vec4(fifth, 0, 0, 0)).r;
+    }
     vec3 xs, ys, wx, wy;
     cubicCoordinates(uv, xs, ys, wx, wy);
     first = reconstruct(a, xs, ys, wx, wy);
@@ -773,7 +788,9 @@ void main() {
   }
   vec4 crisp;
   float crispFifth;
-  sharpenBoundary(max(first, vec4(0.0)) / max(0.001, total), max(0.0, fifth) / max(0.001, total), crisp, crispFifth);
+  float occupied = max(0.001, total);
+  sharpenBoundary(max(first, vec4(0.0)) / occupied, max(0.0, fifth) / occupied,
+                  ridge / occupied, ridgeFifth / occupied, crisp, crispFifth);
   vec3 material = (palette[0] * crisp.x + palette[1] * crisp.y + palette[2] * crisp.z
                  + palette[3] * crisp.w + palette[4] * crispFifth) / max(phase(crisp, crispFifth), 0.001);
   if (fullCanvas) {

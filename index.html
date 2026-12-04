@@ -7,7 +7,7 @@
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
   <link rel="stylesheet" href="./studio.css?v=19">
-  <script type="module" src="./studio.js?v=26"></script>
+  <script type="module" src="./studio.js?v=27"></script>
 </head>
 <body>
   <div class="shell">
@@ -78,10 +78,10 @@
         <details id="liquid-settings" class="liquid-controls brush-controls">
           <summary>Liquid settings</summary>
           <div class="liquid-sliders">
-            <label for="viscosity">Viscosity <output id="viscosity-value" for="viscosity">79%</output></label>
-            <input id="viscosity" data-liquid type="range" min="0" max="100" value="79" title="Lower values let strokes stir nearby liquid. Higher values hold paint-like grooves.">
-            <label for="mixing">Color mixing <output id="mixing-value" for="mixing">4%</output></label>
-            <input id="mixing" data-liquid type="range" min="0" max="100" value="4" aria-describedby="mixing-help">
+            <label for="viscosity">Viscosity <output id="viscosity-value" for="viscosity">45%</output></label>
+            <input id="viscosity" data-liquid type="range" min="0" max="100" value="45" title="Lower values let strokes stir nearby liquid. Higher values hold paint-like grooves.">
+            <label for="mixing">Color mixing <output id="mixing-value" for="mixing">0%</output></label>
+            <input id="mixing" data-liquid type="range" min="0" max="100" value="0" aria-describedby="mixing-help">
             <p class="sr-only" id="mixing-help">Low values keep colors distinct and let them peel apart when pulled. High values let colors merge and blend.</p>
             <label for="tension">Surface tension <output id="tension-value" for="tension">23%</output></label>
             <input id="tension" data-liquid type="range" min="0" max="100" value="23" title="Higher tension rounds blobs and tightens the boundaries between separate colors.">
@@ -100,7 +100,7 @@
           <input id="flow" type="range" min="0" max="100" value="65">
           <div id="current-controls" class="current-controls" hidden>
             <label class="check-control momentum-control" for="carry-momentum">
-              <input id="carry-momentum" type="checkbox" aria-describedby="momentum-help">Carry momentum
+              <input id="carry-momentum" type="checkbox" aria-describedby="momentum-help" checked>Carry momentum
             </label>
             <p class="sr-only" id="momentum-help">Let a tool stroke spread through nearby liquid and gradually settle.</p>
             <label for="current-pattern">Current</label>
