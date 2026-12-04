@@ -2,125 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#131313">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171419">
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
-  <link rel="stylesheet" href="./studio.css?v=19">
-  <script type="module" src="./studio.js?v=27"></script>
+  <link rel="stylesheet" href="./studio.css?v=20">
+  <script type="module" src="./studio.js?v=28"></script>
 </head>
 <body>
-  <div class="shell">
-    <header class="masthead">
-      <div class="brand">
-        <span class="brand-mark"><canvas data-icon="drop" aria-hidden="true"></canvas></span>
-        <div><h1>Drippy<span>Sim</span></h1><p>Liquid marbling studio</p></div>
-      </div>
-      <div class="header-actions">
-        <button id="motion" type="button" class="button secondary" disabled><canvas data-icon="pause" aria-hidden="true"></canvas><span>Pause</span></button>
-        <button id="undo" type="button" class="button secondary" disabled><canvas data-icon="undo" aria-hidden="true"></canvas>Undo</button>
-        <button id="export" type="button" class="button primary" disabled><canvas data-icon="download" aria-hidden="true"></canvas>Export PNG</button>
-      </div>
-    </header>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-settings" viewBox="0 0 24 24"><path d="m10 3-.6 2.3-1.8 1L5.3 6 3.5 9l1.5 1.9v2.2L3.5 15l1.8 3 2.3-.3 1.8 1 .6 2.3h4l.6-2.3 1.8-1 2.3.3 1.8-3-1.5-1.9v-2.2L20.5 9l-1.8-3-2.3.3-1.8-1L14 3z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="icon-canvas" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 15 5-5 5 5 3-3 5 5"/></symbol>
+    <symbol id="icon-colors" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18h1.3c1.5 0 2.1-1.5 1.2-2.6-.8-.9 0-2.4 1.2-2.4h1.8a3.5 3.5 0 0 0 3.5-3.5A9 9 0 0 0 12 3Z"/><path d="M7.5 12h.01M9 8h.01M13 7h.01M16.5 9.5h.01" stroke-width="2.5"/></symbol>
+    <symbol id="icon-brush" viewBox="0 0 24 24"><path d="m9 14 8.5-10a2 2 0 0 1 2.9 2.8L11 16m-2-2c-3-.7-4.4 1.3-4.4 3.4 0 1.3-.8 2.6-1.6 3.1 4.6 1 8.8-1 8-4.5z"/></symbol>
+    <symbol id="icon-drop" viewBox="0 0 24 24"><path d="M12 3c3.5 4.7 6.5 8 6.5 11.6a6.5 6.5 0 1 1-13 0C5.5 11 8.5 7.7 12 3Z"/><path d="M9 15a3 3 0 0 0 2.3 2.5"/></symbol>
+    <symbol id="icon-motion" viewBox="0 0 24 24"><path d="M3 7h13a2 2 0 1 0-2-2M3 12h16a2 2 0 1 1-2 2M3 17h8a2 2 0 1 1-2 2"/></symbol>
+    <symbol id="icon-smudge" viewBox="0 0 24 24"><path d="M4 15c3-6 7-8 13-9M5 19c4-6 8-8 14-9M10 20c3-4 6-6 10-7"/></symbol>
+    <symbol id="icon-swirl" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 .1 8.1M16.5 10a4.5 4.5 0 1 0-.6 5.7M12 12h.01"/></symbol>
+    <symbol id="icon-comb" viewBox="0 0 24 24"><path d="M4 5h16v3H4zM4 8v10m4-10v12m4-12v12m4-12v12m4-12v10"/></symbol>
+    <symbol id="icon-undo" viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h11a4.5 4.5 0 0 1 0 9h-3"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+    <symbol id="icon-shuffle" viewBox="0 0 24 24"><path d="M3 6h3c4.5 0 7.5 12 12 12h3m-3-3 3 3-3 3M3 18h3c1.1 0 2.2-.8 3.2-2.1M14 8.2C15.1 6.9 16.5 6 18 6h3m-3-3 3 3-3 3"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m5 19 1-4 10-10a2.1 2.1 0 0 1 3 3L9 18l-4 1Zm9-12 3 3"/></symbol>
+    <symbol id="icon-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1.7 7M4 5v5h5"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="icon-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m6.5 17.5 11-11"/></symbol>
+    <symbol id="icon-horizontal" viewBox="0 0 24 24"><path d="M3 12h17m-5-5 5 5-5 5"/></symbol>
+    <symbol id="icon-vertical" viewBox="0 0 24 24"><path d="M12 3v17m-5-5 5 5 5-5"/></symbol>
+    <symbol id="icon-vortex" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.8 7.2M15 10h5V5"/><path d="M9 12a3 3 0 1 0 3-3"/></symbol>
+    <symbol id="icon-eddies" viewBox="0 0 24 24"><path d="M4 8a5 5 0 1 1 0 8m0-5V8h3m13 8a5 5 0 1 1 0-8m0 5v3h-3"/></symbol>
+    <symbol id="icon-reverse" viewBox="0 0 24 24"><path d="M20 8H4m4-4L4 8l4 4m-4 4h16m-4-4 4 4-4 4"/></symbol>
+  </svg>
 
-    <main class="workspace">
-      <section class="art" aria-labelledby="canvas-title">
-        <header class="art-header">
-          <h2 id="canvas-title"><span class="status-light" aria-hidden="true"></span>Canvas</h2>
-          <span id="dimensions"></span>
-        </header>
-        <div class="tray">
-          <canvas id="marble" width="1200" height="900" aria-label="Interactive marbling canvas" aria-describedby="canvas-help" tabindex="0"></canvas>
-          <div id="cursor" hidden aria-hidden="true"></div>
-          <p id="error" hidden role="alert"></p>
+  <aside class="toolbox" aria-label="Marbling controls">
+    <button id="toolbox-toggle" class="icon-button toolbox-toggle" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="toolbox-panel">
+      <svg aria-hidden="true"><use href="#icon-settings"/></svg>
+    </button>
+    <div id="toolbox-panel" class="toolbox-panel" hidden>
+      <div class="tabs" role="tablist" aria-label="Settings categories">
+        <button id="tab-canvas" type="button" role="tab" aria-selected="true" aria-controls="panel-canvas"><svg aria-hidden="true"><use href="#icon-canvas"/></svg>Canvas</button>
+        <button id="tab-colors" type="button" role="tab" aria-selected="false" aria-controls="panel-colors" tabindex="-1"><svg aria-hidden="true"><use href="#icon-colors"/></svg>Colors</button>
+        <button id="tab-brush" type="button" role="tab" aria-selected="false" aria-controls="panel-brush" tabindex="-1"><svg aria-hidden="true"><use href="#icon-brush"/></svg>Brush</button>
+        <button id="tab-liquid" type="button" role="tab" aria-selected="false" aria-controls="panel-liquid" tabindex="-1"><svg aria-hidden="true"><use href="#icon-drop"/></svg>Liquid</button>
+        <button id="tab-motion" type="button" role="tab" aria-selected="false" aria-controls="panel-motion" tabindex="-1"><svg aria-hidden="true"><use href="#icon-motion"/></svg>Motion</button>
+      </div>
+      <section id="panel-canvas" class="tab-panel" role="tabpanel" aria-labelledby="tab-canvas">
+        <div class="pattern-grid" role="group" aria-label="Starting pattern">
+          <button type="button" data-pattern="11" aria-pressed="true" aria-label="Ribbons" title="Ribbons"><span class="pattern-preview ribbons"></span></button>
+          <button type="button" data-pattern="10" aria-pressed="false" aria-label="Lava" title="Lava"><span class="pattern-preview lava"></span></button>
+          <button type="button" data-pattern="1" aria-pressed="false" aria-label="Veins" title="Veins"><span class="pattern-preview veins"></span></button>
+          <button type="button" data-pattern="2" aria-pressed="false" aria-label="Pools" title="Pools"><span class="pattern-preview pools"></span></button>
+          <button type="button" data-pattern="3" aria-pressed="false" aria-label="Rings" title="Rings"><span class="pattern-preview rings"></span></button>
+          <button type="button" data-pattern="4" aria-pressed="false" aria-label="Feather" title="Feather"><span class="pattern-preview feather"></span></button>
+          <button type="button" data-pattern="0" aria-pressed="false" aria-label="Blank" title="Blank"><span class="pattern-preview blank"></span></button>
+          <button type="button" data-pattern="12" aria-pressed="false" aria-label="Black and white" title="Black and white"><span class="pattern-preview monochrome"></span></button>
         </div>
-        <footer class="art-footer">
-          <p id="canvas-help">Drag across the canvas to curl the ink.</p>
-          <span id="canvas-tool">Swirl</span>
-        </footer>
+        <div class="actions">
+          <button id="undo" class="icon-button" type="button" aria-label="Undo" title="Undo" disabled><svg aria-hidden="true"><use href="#icon-undo"/></svg></button>
+          <button id="export" class="icon-button" type="button" aria-label="Export PNG" title="Export PNG" disabled><svg aria-hidden="true"><use href="#icon-download"/></svg></button>
+        </div>
       </section>
-
-      <aside class="controls" aria-label="Marbling controls">
-        <section aria-labelledby="palette-title">
-          <header class="section-header"><h2 id="palette-title">Ink palette</h2><button id="shuffle" type="button" class="text-button">Shuffle</button></header>
-          <div id="palette" class="palette"></div>
-          <div class="color-actions">
-            <label class="color-control"><input id="ink-color" type="color" aria-label="Edit selected ink">Edit ink</label>
-            <label class="color-control"><input id="background" type="color" value="#20132e" aria-label="Edit background color">Background</label>
-          </div>
-        </section>
-        <section aria-labelledby="patterns-title">
-          <header class="section-header"><h2 id="patterns-title">Starting pattern</h2></header>
-          <div class="pattern-grid">
-            <button type="button" data-pattern="11" aria-pressed="true"><span class="pattern-preview ribbons"></span>Ribbons</button>
-            <button type="button" data-pattern="10" aria-pressed="false"><span class="pattern-preview lava"></span>Lava</button>
-            <button type="button" data-pattern="1" aria-pressed="false"><span class="pattern-preview veins"></span>Veins</button>
-            <button type="button" data-pattern="2" aria-pressed="false"><span class="pattern-preview pools"></span>Pools</button>
-            <button type="button" data-pattern="3" aria-pressed="false"><span class="pattern-preview rings"></span>Rings</button>
-            <button type="button" data-pattern="4" aria-pressed="false"><span class="pattern-preview feather"></span>Feather</button>
-            <button type="button" data-pattern="0" aria-pressed="false"><span class="pattern-preview blank"></span>Blank</button>
-            <button type="button" data-pattern="12" aria-pressed="false" aria-label="Black and white"><span class="pattern-preview monochrome"></span>B&amp;W</button>
-          </div>
-          <label id="fill-option" class="check-control fill-option" for="fill-canvas" hidden>
-            <input id="fill-canvas" type="checkbox" title="Fill open areas with the first swatch and keep the tray fully liquid.">Fill canvas
+      <section id="panel-colors" class="tab-panel" role="tabpanel" aria-labelledby="tab-colors" hidden>
+        <div id="palette" class="palette" role="group" aria-label="Ink palette"></div>
+        <div class="actions">
+          <label class="icon-button color-editor" title="Edit selected ink">
+            <svg aria-hidden="true"><use href="#icon-edit"/></svg>
+            <input id="ink-color" type="color" aria-label="Edit selected ink">
           </label>
-        </section>
-        <section aria-labelledby="tools-title">
-          <header class="section-header"><h2 id="tools-title">Tools</h2></header>
-          <div class="tool-grid">
-            <button type="button" data-tool="drop" aria-pressed="false"><canvas data-icon="drop" aria-hidden="true"></canvas>Drop</button>
-            <button type="button" data-tool="smudge" aria-pressed="false"><canvas data-icon="smudge" aria-hidden="true"></canvas>Smudge</button>
-            <button type="button" data-tool="swirl" aria-pressed="true"><canvas data-icon="swirl" aria-hidden="true"></canvas>Swirl</button>
-            <button type="button" data-tool="comb" aria-pressed="false"><canvas data-icon="comb" aria-hidden="true"></canvas>Comb</button>
-            <button type="button" data-tool="blend" aria-pressed="false"><canvas data-icon="blend" aria-hidden="true"></canvas>Blend</button>
-          </div>
-        </section>
-        <details id="liquid-settings" class="liquid-controls brush-controls">
-          <summary>Liquid settings</summary>
-          <div class="liquid-sliders">
-            <label for="viscosity">Viscosity <output id="viscosity-value" for="viscosity">45%</output></label>
-            <input id="viscosity" data-liquid type="range" min="0" max="100" value="45" title="Lower values let strokes stir nearby liquid. Higher values hold paint-like grooves.">
-            <label for="mixing">Color mixing <output id="mixing-value" for="mixing">0%</output></label>
-            <input id="mixing" data-liquid type="range" min="0" max="100" value="0" aria-describedby="mixing-help">
-            <p class="sr-only" id="mixing-help">Low values keep colors distinct and let them peel apart when pulled. High values let colors merge and blend.</p>
-            <label for="tension">Surface tension <output id="tension-value" for="tension">23%</output></label>
-            <input id="tension" data-liquid type="range" min="0" max="100" value="23" title="Higher tension rounds blobs and tightens the boundaries between separate colors.">
-            <label for="buoyancy">Buoyancy <output id="buoyancy-value" for="buoyancy">50%</output></label>
-            <input id="buoyancy" data-liquid type="range" min="0" max="100" value="50" title="Higher buoyancy strengthens heat-driven circulation.">
-            <button id="reset-liquid" type="button" class="text-button">Reset liquid settings</button>
-          </div>
-        </details>
-        <section class="brush-controls" aria-labelledby="brush-title">
-          <header class="section-header"><h2 id="brush-title">Brush &amp; flow</h2></header>
-          <label for="size">Size <output id="size-value" for="size">38%</output></label>
-          <input id="size" type="range" min="5" max="100" value="38">
-          <label for="strength">Strength <output id="strength-value" for="strength">58%</output></label>
-          <input id="strength" type="range" min="5" max="100" value="58">
-          <label for="flow">Flow speed <output id="flow-value" for="flow">65%</output></label>
-          <input id="flow" type="range" min="0" max="100" value="65">
-          <div id="current-controls" class="current-controls" hidden>
-            <label class="check-control momentum-control" for="carry-momentum">
-              <input id="carry-momentum" type="checkbox" aria-describedby="momentum-help" checked>Carry momentum
-            </label>
-            <p class="sr-only" id="momentum-help">Let a tool stroke spread through nearby liquid and gradually settle.</p>
-            <label for="current-pattern">Current</label>
-            <select id="current-pattern">
-              <option value="0">Off</option>
-              <option value="1">Horizontal sweep</option>
-              <option value="2">Vertical sweep</option>
-              <option value="3">Central vortex</option>
-              <option value="4">Twin eddies</option>
-            </select>
-            <div id="current-parameters" hidden>
-              <label for="current-strength">Current strength <output id="current-strength-value" for="current-strength">45%</output></label>
-              <input id="current-strength" type="range" min="0" max="100" value="45">
-              <label class="check-control" for="current-reverse"><input id="current-reverse" type="checkbox">Reverse direction</label>
+          <button id="shuffle" class="icon-button" type="button" aria-label="Shuffle palette" title="Shuffle palette"><svg aria-hidden="true"><use href="#icon-shuffle"/></svg></button>
+        </div>
+      </section>
+      <section id="panel-brush" class="tab-panel" role="tabpanel" aria-labelledby="tab-brush" hidden>
+        <div class="tool-row" role="group" aria-label="Brush tool">
+          <button class="icon-button" type="button" data-tool="drop" aria-pressed="false" aria-label="Drop" title="Drop"><svg aria-hidden="true"><use href="#icon-drop"/></svg></button>
+          <button class="icon-button" type="button" data-tool="smudge" aria-pressed="false" aria-label="Smudge" title="Smudge"><svg aria-hidden="true"><use href="#icon-smudge"/></svg></button>
+          <button class="icon-button" type="button" data-tool="swirl" aria-pressed="true" aria-label="Swirl" title="Swirl"><svg aria-hidden="true"><use href="#icon-swirl"/></svg></button>
+          <button class="icon-button" type="button" data-tool="comb" aria-pressed="false" aria-label="Comb" title="Comb"><svg aria-hidden="true"><use href="#icon-comb"/></svg></button>
+        </div>
+        <label class="range-label" for="size">Size <output id="size-value" for="size">38%</output></label>
+        <input id="size" type="range" min="5" max="100" value="38">
+      </section>
+      <section id="panel-liquid" class="tab-panel" role="tabpanel" aria-labelledby="tab-liquid" hidden>
+        <label class="range-label" for="viscosity">Viscosity <output id="viscosity-value" for="viscosity">45%</output></label>
+        <div class="range-row">
+          <input id="viscosity" type="range" min="0" max="100" value="45" title="Lower values let strokes stir nearby liquid. Higher values hold paint-like grooves.">
+          <button id="reset-liquid" class="icon-button" type="button" aria-label="Reset viscosity" title="Reset viscosity"><svg aria-hidden="true"><use href="#icon-reset"/></svg></button>
+        </div>
+      </section>
+      <section id="panel-motion" class="tab-panel" role="tabpanel" aria-labelledby="tab-motion" hidden>
+        <div class="motion-row">
+          <button id="motion" class="icon-button" type="button" aria-label="Pause motion" title="Pause motion" disabled><svg aria-hidden="true"><use href="#icon-pause"/></svg></button>
+          <div id="current-controls" class="current-controls">
+            <div class="tool-row" role="group" aria-label="Current">
+              <button class="icon-button" type="button" data-current="0" aria-pressed="true" aria-label="Current off" title="Current off"><svg aria-hidden="true"><use href="#icon-off"/></svg></button>
+              <button class="icon-button" type="button" data-current="1" aria-pressed="false" aria-label="Horizontal sweep" title="Horizontal sweep"><svg aria-hidden="true"><use href="#icon-horizontal"/></svg></button>
+              <button class="icon-button" type="button" data-current="2" aria-pressed="false" aria-label="Vertical sweep" title="Vertical sweep"><svg aria-hidden="true"><use href="#icon-vertical"/></svg></button>
+              <button class="icon-button" type="button" data-current="3" aria-pressed="false" aria-label="Central vortex" title="Central vortex"><svg aria-hidden="true"><use href="#icon-vortex"/></svg></button>
+              <button class="icon-button" type="button" data-current="4" aria-pressed="false" aria-label="Twin eddies" title="Twin eddies"><svg aria-hidden="true"><use href="#icon-eddies"/></svg></button>
             </div>
           </div>
-        </section>
-      </aside>
-    </main>
-    <p id="notice" class="sr-only" role="status"></p>
-  </div>
+        </div>
+        <div id="current-parameters" hidden>
+          <label class="range-label" for="current-strength">Current intensity <output id="current-strength-value" for="current-strength">45%</output></label>
+          <div class="range-row">
+            <input id="current-strength" type="range" min="0" max="100" value="45">
+            <button id="current-reverse" class="icon-button" type="button" aria-pressed="false" aria-label="Reverse current" title="Reverse current"><svg aria-hidden="true"><use href="#icon-reverse"/></svg></button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </aside>
+  <main class="tray" aria-label="DrippySim">
+    <div class="surface">
+      <canvas id="marble" width="1200" height="900" aria-label="Interactive marbling canvas" aria-describedby="canvas-help" tabindex="0"></canvas>
+      <div id="cursor" hidden aria-hidden="true"></div>
+    </div>
+    <p id="canvas-help" class="sr-only">Drag across the canvas to curl the ink.</p>
+    <p id="error" hidden role="alert"></p>
+  </main>
+  <p id="notice" class="sr-only" role="status"></p>
 </body>
 </html>

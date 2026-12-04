@@ -96,20 +96,6 @@ void main() {
   }
   source = brushSource(mode, d, direction, radius, strength, falloff);
   sampleInk(point + source / scale, inkA, inkB);
-
-  if (mode == 9 && falloff > 0.0) {
-    vec4 averageA = vec4(0), averageB = vec4(0);
-    for (int i = 0; i < 8; i++) {
-      float a = float(i) * tau / 8.0;
-      vec4 neighborA, neighborB;
-      sampleInk(uv + vec2(cos(a), sin(a)) * radius * 0.17 / scale, neighborA, neighborB);
-      averageA += neighborA;
-      averageB += neighborB;
-    }
-    float amount = 0.68 * strength * falloff;
-    inkA = mix(inkA, averageA * 0.125, amount);
-    inkB = mix(inkB, averageB * 0.125, amount);
-  }
 }`;
 
 export const displayShader = `#version 300 es

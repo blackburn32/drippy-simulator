@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=27";
+import { createEngine } from "./engine.js?v=28";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=27";
+import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=28";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -10,26 +10,20 @@ const themes = [
   ["#642d41", "#be5c6e", "#ce8139", "#ffe4c4", "#b5b4db", "#301e2b"],
 ];
 const tools = {
-  drop: { mode: 5, label: "Drop", help: "Tap or drag to add ink from the selected swatch." },
-  smudge: { mode: 6, label: "Smudge", help: "Drag through the ink to pull it into veins." },
-  swirl: { mode: 7, label: "Swirl", help: "Drag across the canvas to curl the ink." },
-  comb: { mode: 8, label: "Comb", help: "Drag through the ink to rake several grooves at once." },
-  blend: { mode: 9, label: "Blend", help: "Brush across a color boundary to soften and mix it." },
-};
-const lavaHelp = {
-  drop: "Add a drop of colored wax.",
-  smudge: "Drag to pull the liquid in the direction of your stroke.",
-  swirl: "Drag to stir the wax and the surrounding liquid.",
-  comb: "Drag to pull sharp, parallel strands through the liquid.",
-  blend: "Brush where colors meet to mix them. Raise Color mixing for a lasting blend.",
+  drop: { mode: 5, help: "Tap or drag to add ink from the selected swatch." },
+  smudge: { mode: 6, help: "Drag through the ink to pull it into veins." },
+  swirl: { mode: 7, help: "Drag across the canvas to curl the ink." },
+  comb: { mode: 8, help: "Drag through the ink to rake several grooves at once." },
 };
 
 const canvas = document.querySelector("#marble");
+const toolbox = document.querySelector("#toolbox-panel");
+const toolboxToggle = document.querySelector("#toolbox-toggle");
+const tabs = Array.from(toolbox.querySelectorAll('[role="tab"]'));
 const exportButton = document.querySelector("#export");
 const undoButton = document.querySelector("#undo");
 const motionButton = document.querySelector("#motion");
 const inkInput = document.querySelector("#ink-color");
-const backgroundInput = document.querySelector("#background");
 const help = document.querySelector("#canvas-help");
 const cursor = document.querySelector("#cursor");
 const notice = document.querySelector("#notice");
@@ -37,19 +31,14 @@ const error = document.querySelector("#error");
 const toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
 const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
 const size = document.querySelector("#size");
-const strength = document.querySelector("#strength");
-const flow = document.querySelector("#flow");
 const currentPanel = document.querySelector("#current-controls");
-const carryMomentum = document.querySelector("#carry-momentum");
-const currentPattern = document.querySelector("#current-pattern");
+const currentButtons = Array.from(currentPanel.querySelectorAll("[data-current]"));
 const currentStrength = document.querySelector("#current-strength");
 const currentReverse = document.querySelector("#current-reverse");
 const currentParameters = document.querySelector("#current-parameters");
-const fillOption = document.querySelector("#fill-option");
-const fillCanvas = document.querySelector("#fill-canvas");
-const liquidPanel = document.querySelector("#liquid-settings");
-const liquidRanges = Array.from(liquidPanel.querySelectorAll("[data-liquid]"));
-const liquidSettings = Object.fromEntries(Object.entries(liquidDefaults).map(([pattern, defaults]) => [pattern, { ...defaults }]));
+const viscosity = document.querySelector("#viscosity");
+const resetLiquid = document.querySelector("#reset-liquid");
+const viscosityByPattern = new Map();
 const palette = document.querySelector("#palette");
 const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
@@ -70,11 +59,12 @@ let settling;
 let frame = 0;
 let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 let flowTime = 0;
-let flowAmount = Number(flow.value) / 100;
+const flowAmount = 0.65;
+const brushStrength = 0.58;
+let currentPattern = 0;
+let reversedCurrent = false;
 let lastAnimation = 0;
 let cursorPoint;
-let filledCanvas = false;
-let fillPreference = false;
 let keyboardPoint = [0.5, 0.5];
 const pending = [];
 
@@ -94,17 +84,12 @@ function selectInk(index) {
 }
 
 function updatePalette() {
-  colors.forEach((color, index) => {
-    if (index === 5) {
-      document.documentElement.style.setProperty("--background-ink", color);
-    } else {
-      const swatch = swatches[index];
-      document.documentElement.style.setProperty(`--ink-${index + 1}`, color);
-      swatch.style.setProperty("--ink", color);
-      swatch.setAttribute("aria-label", `Ink ${index + 1}, ${color}`);
-    }
+  swatches.forEach((swatch, index) => {
+    const color = colors[index];
+    document.documentElement.style.setProperty(`--ink-${index + 1}`, color);
+    swatch.style.setProperty("--ink", color);
+    swatch.setAttribute("aria-label", `Ink ${index + 1}, ${color}`);
   });
-  backgroundInput.value = colors[5];
   selectInk(selectedInk);
   pigmentColors = new Float32Array(colors.flatMap(color =>
     [1, 3, 5].map(start => (Number.parseInt(color.slice(start, start + 2), 16) / 255) ** 2.2)
@@ -115,20 +100,14 @@ function updatePalette() {
 function selectTool(name) {
   selectedTool = name;
   toolButtons.forEach(button => button.setAttribute("aria-pressed", button.dataset.tool === name));
-  document.querySelector("#canvas-tool").textContent = tools[name].label;
-  updateHelp();
-  paintIcons();
-}
-
-function updateHelp() {
-  help.textContent = usesFluid() ? lavaHelp[selectedTool] : tools[selectedTool].help;
+  help.textContent = tools[name].help;
 }
 
 function usesFluid() {
   return engine?.supportsLava && isFluidPattern(selectedPattern);
 }
 
-function showPattern(pattern, filled = fillPreference) {
+function showPattern(pattern) {
   selectedPattern = pattern;
   const palette = pattern === MONO_PATTERN ? monochromeColors : normalColors;
   if (colors !== palette) {
@@ -136,14 +115,8 @@ function showPattern(pattern, filled = fillPreference) {
     updatePalette();
   }
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
-  updateHelp();
   showLiquidSettings();
   currentPanel.hidden = !usesFluid();
-  fillOption.hidden = !usesFluid();
-  filledCanvas = usesFluid() && (pattern === MONO_PATTERN || filled);
-  fillCanvas.disabled = pattern === MONO_PATTERN;
-  fillCanvas.checked = filledCanvas;
-  engine?.configureFill(filledCanvas, false);
 }
 
 function reflectRange(control) {
@@ -153,19 +126,17 @@ function reflectRange(control) {
 }
 
 function showLiquidSettings() {
-  const settings = liquidSettings[selectedPattern];
-  liquidPanel.hidden = !usesFluid();
-  if (liquidPanel.hidden) return;
-  for (const control of liquidRanges) {
-    control.value = settings[control.id];
-    reflectRange(control);
-  }
-  engine?.configureLiquid(settings);
+  viscosity.disabled = resetLiquid.disabled = !usesFluid();
+  if (viscosity.disabled) return;
+  const defaults = liquidDefaults[selectedPattern];
+  viscosity.value = viscosityByPattern.get(selectedPattern) ?? defaults.viscosity;
+  reflectRange(viscosity);
+  engine.configureLiquid({ ...defaults, viscosity: Number(viscosity.value) });
 }
 
 function saveArtwork() {
   if (history.length === historyLimit) engine.recycle(history.shift().image);
-  history.push({ image: engine.snapshot(), pattern: selectedPattern, filledCanvas });
+  history.push({ image: engine.snapshot(), pattern: selectedPattern });
   undoButton.disabled = false;
 }
 
@@ -176,8 +147,7 @@ function undo() {
   flush();
   const previous = history.pop();
   engine.restore(previous.image);
-  if (previous.pattern !== MONO_PATTERN) fillPreference = previous.filledCanvas;
-  showPattern(previous.pattern, previous.filledCanvas);
+  showPattern(previous.pattern);
   render();
   schedule();
   undoButton.disabled = !history.length;
@@ -193,11 +163,11 @@ function flush(seconds = 0) {
   frame = 0;
   if (!engine) return;
   for (const stamp of pending) engine.brush(...stamp);
-  if ((!playing || !flowAmount) && pending.some(([mode]) => mode === 6 || mode === 7)) engine.settleBrush();
+  if (!playing && pending.some(([mode]) => mode === 6 || mode === 7)) engine.settleBrush();
   pending.length = 0;
-  if (playing && flowAmount && seconds) engine.advance(seconds, flowAmount);
+  if (playing && seconds) engine.advance(seconds, flowAmount);
   render();
-  if ((playing && flowAmount && engine.moving) || settling) schedule();
+  if ((playing && engine.moving) || settling) schedule();
 }
 
 function render() {
@@ -212,7 +182,7 @@ function animate(now) {
     return;
   }
   const seconds = lastAnimation ? Math.min(elapsed, 55) * 0.001 : 0;
-  if (playing && flowAmount && !usesFluid()) {
+  if (playing && !usesFluid()) {
     flowTime = (flowTime + seconds) % (200 * Math.PI);
   }
   lastAnimation = now;
@@ -230,15 +200,70 @@ function settings() {
   return {
     mode: tools[selectedTool].mode,
     radius: 0.019 + Number(size.value) * 0.00185,
-    force: Number(strength.value) / 100,
+    force: brushStrength,
     ink: selectedInk,
   };
 }
+
+function selectTab(tab) {
+  for (const option of tabs) {
+    const selected = option === tab;
+    option.setAttribute("aria-selected", selected);
+    option.tabIndex = selected ? 0 : -1;
+    document.getElementById(option.getAttribute("aria-controls")).hidden = !selected;
+  }
+}
+
+function showToolbox(open) {
+  toolbox.hidden = !open;
+  toolboxToggle.setAttribute("aria-expanded", open);
+  if (open) tabs.find(tab => tab.tabIndex === 0).focus();
+  else toolboxToggle.focus();
+  cursor.hidden = true;
+}
+
+toolboxToggle.addEventListener("click", () => showToolbox(toolbox.hidden));
+tabs.forEach(tab => {
+  tab.addEventListener("click", () => selectTab(tab));
+  tab.addEventListener("keydown", event => {
+    const index = tabs.indexOf(tab);
+    const destinations = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    const next = tabs[destinations[event.key]];
+    if (!next) return;
+    event.preventDefault();
+    selectTab(next);
+    next.focus();
+  });
+});
 
 function canvasPoint(event) {
   const rect = canvas.getBoundingClientRect();
   const clamp = n => Math.min(1, Math.max(0, n));
   return [clamp((event.clientX - rect.left) / rect.width), clamp(1 - (event.clientY - rect.top) / rect.height)];
+}
+
+function visibleCanvas() {
+  const canvasRect = canvas.getBoundingClientRect();
+  const trayRect = canvas.closest(".tray").getBoundingClientRect();
+  return {
+    left: Math.max(0, (trayRect.left - canvasRect.left) / canvasRect.width),
+    top: Math.max(0, (trayRect.top - canvasRect.top) / canvasRect.height),
+    right: Math.min(1, (trayRect.right - canvasRect.left) / canvasRect.width),
+    bottom: Math.min(1, (trayRect.bottom - canvasRect.top) / canvasRect.height),
+  };
+}
+
+function visiblePoint(point) {
+  const { left, top, right, bottom } = visibleCanvas();
+  return [
+    Math.max(left, Math.min(right, point[0])),
+    Math.max(1 - bottom, Math.min(1 - top, point[1])),
+  ];
 }
 
 function positionCursor(point) {
@@ -303,7 +328,7 @@ canvas.addEventListener("pointerdown", event => {
   activeStroke = { ...settings(), last: point, pointer: event.pointerId, saved: false };
   canvas.setPointerCapture(event.pointerId);
   if (event.pointerType !== "touch") positionCursor(point);
-  if ([5, 7, 9].includes(activeStroke.mode)) stamp(activeStroke, point, [0, 0]);
+  if (activeStroke.mode === 5 || activeStroke.mode === 7) stamp(activeStroke, point, [0, 0]);
 });
 
 canvas.addEventListener("pointermove", event => {
@@ -339,6 +364,7 @@ canvas.addEventListener("pointerleave", () => { cursor.hidden = true; });
 canvas.addEventListener("blur", () => { cursor.hidden = true; });
 canvas.addEventListener("focus", () => {
   if (engine && canvas.matches(":focus-visible")) {
+    keyboardPoint = visiblePoint(keyboardPoint);
     positionCursor(keyboardPoint);
     notice.textContent = "Use arrow keys to move. Hold Shift while moving to brush, or press Space to stamp.";
   }
@@ -354,7 +380,7 @@ canvas.addEventListener("keydown", event => {
   const stroke = settings();
   if (direction) {
     const step = direction.map(value => value * stroke.radius * 0.23);
-    keyboardPoint = keyboardPoint.map((value, i) => Math.min(1, Math.max(0, value + step[i])));
+    keyboardPoint = visiblePoint(keyboardPoint.map((value, i) => value + step[i]));
     if (event.shiftKey) {
       flush();
       stamp(stroke, keyboardPoint, step);
@@ -376,76 +402,49 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
   const seed = selectedPattern === 2 ? Math.random() * 900 : 17;
   engine.preset(selectedPattern, seed);
   schedule();
-  notice.textContent = `${button.textContent.trim()} pattern loaded.`;
+  notice.textContent = `${button.getAttribute("aria-label")} pattern loaded.`;
 }));
 
-for (const control of [size, strength, flow]) {
-  const update = () => {
-    reflectRange(control);
-    if (control === flow) {
-      flowAmount = Number(flow.value) / 100;
-      lastAnimation = 0;
-      schedule();
-    }
-    if (cursorPoint && !cursor.hidden) positionCursor(cursorPoint);
-  };
-  control.addEventListener("input", update);
-  update();
-}
+size.addEventListener("input", () => {
+  reflectRange(size);
+  if (cursorPoint && !cursor.hidden) positionCursor(cursorPoint);
+});
+reflectRange(size);
 
 function updateCurrent() {
-  const pattern = Number(currentPattern.value);
-  const strength = Number(currentStrength.value) / 100;
-  currentParameters.hidden = pattern === 0;
+  const intensity = Number(currentStrength.value) / 100;
+  currentParameters.hidden = currentPattern === 0;
+  currentButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.current) === currentPattern));
+  currentReverse.setAttribute("aria-pressed", reversedCurrent);
   reflectRange(currentStrength);
-  engine?.configureCurrent(pattern, currentReverse.checked ? -strength : strength);
+  engine?.configureCurrent(currentPattern, reversedCurrent ? -intensity : intensity);
   lastAnimation = 0;
   schedule();
 }
 
-currentPattern.addEventListener("change", updateCurrent);
+currentButtons.forEach(button => button.addEventListener("click", () => {
+  currentPattern = Number(button.dataset.current);
+  updateCurrent();
+}));
 currentStrength.addEventListener("input", updateCurrent);
-currentReverse.addEventListener("change", updateCurrent);
-carryMomentum.addEventListener("change", () => {
-  engine?.configureMomentum(carryMomentum.checked);
-  schedule();
+currentReverse.addEventListener("click", () => {
+  reversedCurrent = !reversedCurrent;
+  updateCurrent();
 });
 
-fillCanvas.addEventListener("change", () => {
-  if (!usesFluid()) return;
-  finishStroke();
-  flush();
-  saveArtwork();
-  filledCanvas = fillPreference = fillCanvas.checked;
-  engine.configureFill(filledCanvas, true);
-  schedule();
-});
-
-for (const control of liquidRanges) {
-  control.addEventListener("input", () => {
-    const settings = liquidSettings[selectedPattern];
-    if (!settings) return;
-    reflectRange(control);
-    settings[control.id] = Number(control.value);
-    engine?.configureLiquid(settings);
-    schedule();
-  });
-}
-
-document.querySelector("#reset-liquid").addEventListener("click", () => {
-  if (!isFluidPattern(selectedPattern)) return;
-  liquidSettings[selectedPattern] = { ...liquidDefaults[selectedPattern] };
+viscosity.addEventListener("input", () => {
+  viscosityByPattern.set(selectedPattern, Number(viscosity.value));
   showLiquidSettings();
-  schedule();
-  notice.textContent = "Reset liquid settings for this pattern.";
+});
+
+resetLiquid.addEventListener("click", () => {
+  viscosityByPattern.delete(selectedPattern);
+  showLiquidSettings();
+  notice.textContent = "Reset viscosity for this pattern.";
 });
 
 inkInput.addEventListener("input", () => {
   colors[selectedInk] = inkInput.value;
-  updatePalette();
-});
-backgroundInput.addEventListener("input", () => {
-  colors[5] = backgroundInput.value;
   updatePalette();
 });
 document.querySelector("#shuffle").addEventListener("click", () => {
@@ -462,9 +461,10 @@ toolButtons.forEach(button => button.addEventListener("click", () => selectTool(
 undoButton.addEventListener("click", undo);
 
 function showMotion() {
-  motionButton.querySelector("span").textContent = playing ? "Pause" : "Play";
-  motionButton.querySelector("canvas").dataset.icon = playing ? "pause" : "play";
-  paintIcons();
+  const label = playing ? "Pause motion" : "Play motion";
+  motionButton.setAttribute("aria-label", label);
+  motionButton.title = label;
+  motionButton.querySelector("use").setAttribute("href", playing ? "#icon-pause" : "#icon-play");
 }
 
 motionButton.addEventListener("click", () => {
@@ -478,6 +478,10 @@ motionButton.addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !toolbox.hidden && !event.defaultPrevented) {
+    event.preventDefault();
+    showToolbox(false);
+  }
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z"
     && !event.target.closest?.("input, textarea, [contenteditable]")) {
     if (!history.length) return;
@@ -490,7 +494,13 @@ exportButton.addEventListener("click", () => {
   if (!engine) return;
   flush();
   if (settling) schedule();
-  canvas.toBlob(blob => {
+  const { left, top, right, bottom } = visibleCanvas();
+  const artwork = document.createElement("canvas");
+  artwork.width = Math.max(1, Math.round((right - left) * canvas.width));
+  artwork.height = Math.max(1, Math.round((bottom - top) * canvas.height));
+  artwork.getContext("2d").drawImage(canvas, left * canvas.width, top * canvas.height,
+    (right - left) * canvas.width, (bottom - top) * canvas.height, 0, 0, artwork.width, artwork.height);
+  artwork.toBlob(blob => {
     if (!blob) {
       notice.textContent = "Could not export this artwork.";
       return;
@@ -505,66 +515,6 @@ exportButton.addEventListener("click", () => {
   }, "image/png");
 });
 
-function paintIcons() {
-  for (const icon of document.querySelectorAll("[data-icon]")) {
-    icon.width = icon.height = 48;
-    const ctx = icon.getContext("2d");
-    ctx.scale(2, 2);
-    ctx.strokeStyle = getComputedStyle(icon.parentElement).color;
-    ctx.lineWidth = 1.7;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    switch (icon.dataset.icon) {
-      case "pause":
-        ctx.moveTo(9, 5); ctx.lineTo(9, 19);
-        ctx.moveTo(15, 5); ctx.lineTo(15, 19);
-        break;
-      case "play":
-        ctx.moveTo(8, 5); ctx.lineTo(18, 12); ctx.lineTo(8, 19); ctx.closePath();
-        break;
-      case "drop":
-        ctx.moveTo(12, 2.7);
-        ctx.bezierCurveTo(8, 7.8, 5.5, 10.5, 5.5, 14.3);
-        ctx.bezierCurveTo(5.5, 23.1, 18.5, 23.1, 18.5, 14.3);
-        ctx.bezierCurveTo(18.5, 10.5, 16, 7.8, 12, 2.7);
-        ctx.moveTo(9, 15);
-        ctx.quadraticCurveTo(9.6, 17.2, 11.6, 17.5);
-        break;
-      case "undo":
-        ctx.moveTo(9, 5); ctx.lineTo(4, 10); ctx.lineTo(9, 15);
-        ctx.moveTo(4, 10); ctx.lineTo(15, 10); ctx.bezierCurveTo(21, 10, 21, 19, 15, 19);
-        break;
-      case "download":
-        ctx.moveTo(12, 3); ctx.lineTo(12, 15); ctx.moveTo(8, 11);
-        ctx.lineTo(12, 15); ctx.lineTo(16, 11); ctx.moveTo(5, 16);
-        ctx.lineTo(5, 20); ctx.lineTo(19, 20); ctx.lineTo(19, 16);
-        break;
-      case "smudge":
-        ctx.moveTo(3, 17); ctx.bezierCurveTo(8, 17, 10, 7, 21, 7);
-        ctx.moveTo(3, 12); ctx.bezierCurveTo(7, 12, 10, 5, 15, 5);
-        ctx.moveTo(9, 20); ctx.bezierCurveTo(14, 20, 15, 12, 21, 12);
-        break;
-      case "swirl":
-        for (let i = 0; i <= 64; i++) {
-          const angle = i * 0.14;
-          const radius = 9 - i * 0.128;
-          ctx.lineTo(12 + Math.cos(angle) * radius, 12 + Math.sin(angle) * radius);
-        }
-        break;
-      case "comb":
-        ctx.moveTo(4, 6); ctx.lineTo(20, 6); ctx.lineTo(20, 18);
-        for (const x of [4, 8, 12, 16]) { ctx.moveTo(x, 6); ctx.lineTo(x, 18); }
-        break;
-      case "blend":
-        ctx.arc(9, 12, 5.5, 0, Math.PI * 2);
-        ctx.moveTo(20.5, 12); ctx.arc(15, 12, 5.5, 0, Math.PI * 2);
-        break;
-    }
-    ctx.stroke();
-  }
-}
-
 function startEngine() {
   try {
     engine = createEngine(canvas, resolution);
@@ -577,7 +527,8 @@ function startEngine() {
       choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
     }
     showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
-    engine.configureMomentum(carryMomentum.checked);
+    engine.configureFill(true, false);
+    engine.configureMomentum(true);
     updateCurrent();
     engine.preset(selectedPattern, 17);
     render();
@@ -586,7 +537,6 @@ function startEngine() {
     motionButton.disabled = false;
     undoButton.disabled = true;
     error.hidden = true;
-    document.querySelector("#dimensions").textContent = `${canvas.width} × ${canvas.height}`;
   } catch (cause) {
     console.error(cause);
     error.textContent = "The marbling canvas needs WebGL 2. Try a browser with hardware acceleration enabled.";

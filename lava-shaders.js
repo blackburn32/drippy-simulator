@@ -657,7 +657,7 @@ void main() {
   pigmentA = cellAt(a);
   pigmentB = cellAt(b);
   velocity = cellAt(c);
-  bool stirring = tool != 9 && (tool != 8 || dot(motion, motion) > 0.0);
+  bool stirring = tool != 8 || dot(motion, motion) > 0.0;
   float wake = stirring ? toolFlow : 0.0;
   float reach = radius * mix(1.16, 1.65, wake);
   if (r >= reach) return;
@@ -671,19 +671,6 @@ void main() {
     pigmentB.r = mix(pigmentB.r, float(ink == 4), coverage);
     pigmentB.g *= 1.0 - coverage;
     velocity.xy += offset * weight * mix(1.8, 3.0, wake) * strength;
-  } else if (tool == 9) {
-    vec4 sumA = vec4(0);
-    float sumB = 0.0;
-    for (int i = 0; i < 8; i++) {
-      float angle = float(i) * 0.785398;
-      vec2 neighbor = uv + vec2(cos(angle) * 0.75, sin(angle)) * radius * 0.27;
-      sumA += texture(a, neighbor);
-      sumB += texture(b, neighbor).r;
-    }
-    float amount = phase(pigmentA, pigmentB.r) / max(0.0001, phase(sumA, sumB));
-    float blend = 0.65 * strength * weight * step(0.0001, phase(sumA, sumB));
-    pigmentA = mix(pigmentA, sumA * amount, blend);
-    pigmentB.r = mix(pigmentB.r, sumB * amount, blend);
   } else if (tool == 8 && weight > 0.0 && dot(motion, motion) > 0.0) {
     vec2 axis = normalize(motion);
     float along = dot(offset, axis) / radius;
