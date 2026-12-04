@@ -1,7 +1,8 @@
 import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
-  patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=20";
+  patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
+  sumShader, transportShader, volumeShader, waxDisplayShader,
+} from "./lava-shaders.js?v=21";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -31,9 +32,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
   const fill = compileProgram(fillShader, ["a", "b", "c"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
-  const carry = compileProgram(carryShader, ["a", "clearMotion"]);
+  const carry = compileProgram(carryShader, ["a"]);
+  const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c"]);
   const forces = compileProgram(momentumShader, [
-    "a", "b", "c", "d", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum",
+    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum",
   ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
@@ -44,7 +46,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation", "currentFlow"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
-  const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow"]);
+  const brushProgram = compileProgram(brushShader, [
+    "a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow", "carryMomentum",
+  ]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
 
   let current = state();
@@ -187,9 +191,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function stopStrokeMotion() {
-    const velocity = current.fields[2];
-    run(carry, carryFrame, [velocity], u => gl.uniform1i(u.clearMotion, 1));
-    copyField(carriedVelocity, velocity);
+    run(stopCarry, next.all, current.fields);
+    [current, next] = [next, current];
     clearPressure();
     remainingSteps = 0;
     carryRunning = false;
@@ -231,11 +234,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     const projected = next.fields[2];
     let sourceVelocity = velocity;
     if (carryRunning) {
-      run(carry, carryFrame, [velocity], u => gl.uniform1i(u.clearMotion, 0));
+      run(carry, carryFrame, [velocity]);
       sourceVelocity = carriedVelocity;
     }
     run(geometry, interfaceFrame, [inkA, inkB]);
-    run(forces, provisionalVelocity.frame, [sourceVelocity, interfaceField, colorStressField, vorticity]);
+    run(forces, provisionalVelocity.frame, [sourceVelocity, interfaceField, colorStressField, vorticity, inkB]);
     run(divergence, divergenceField.frame, [provisionalVelocity]);
     for (let i = 0; i < 18; i++) {
       run(pressure, pressureBack.frame, [pressureFront, divergenceField, provisionalVelocity]);
@@ -271,6 +274,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function brush(mode, point, motion, radius, strength, ink) {
+    if (mode !== 9) {
+      if (carryMomentum) carryRunning = true;
+      else remainingSteps = localSteps;
+    }
     run(brushProgram, next.all, current.fields, u => {
       gl.uniform2fv(u.point, point);
       gl.uniform2fv(u.motion, motion);
@@ -281,10 +288,6 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     });
     [current, next] = [next, current];
     if (mode === 5 && !fullCanvas) waxAdded = true;
-    if (mode !== 9) {
-      if (carryMomentum) carryRunning = true;
-      else remainingSteps = localSteps;
-    }
   }
 
   function snapshot() {

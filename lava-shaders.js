@@ -122,7 +122,8 @@ layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
 void main() {
   pigmentA = cellAt(a);
-  pigmentB = vec4(cellAt(b).r, 0, 0, 0);
+  vec4 second = cellAt(b);
+  pigmentB = vec4(second.r, 0, second.ba);
   fillPigments(pigmentA, pigmentB.r);
   velocity = cellAt(c);
 }`;
@@ -180,7 +181,6 @@ void main() {
 export const carryShader = `${header}
 layout(location = 0) out vec4 result;
 layout(location = 1) out vec4 vorticity;
-uniform bool clearMotion;
 
 float incoming(vec2 offset) {
   vec4 neighbor = sampleAt(a, offset);
@@ -194,10 +194,6 @@ float incoming(vec2 offset) {
 void main() {
   result = cellAt(a);
   vorticity = vec4(0);
-  if (clearMotion) {
-    result = vec4(0, 0, result.z, 0);
-    return;
-  }
   // Open the adjacent solver cells where existing momentum reaches them.
   // This pass transfers the active area without injecting any velocity.
   float fromNearby = max(max(incoming(-east), incoming(east)), max(incoming(-north), incoming(north)));
@@ -205,6 +201,16 @@ void main() {
   float curl = 0.5 * (sampleAt(a, east).y - sampleAt(a, -east).y
                     - sampleAt(a, north).x + sampleAt(a, -north).x);
   vorticity.r = curl;
+}`;
+
+export const stopCarryShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+void main() {
+  pigmentA = cellAt(a);
+  pigmentB = vec4(cellAt(b).rg, 0, 0);
+  velocity = vec4(0, 0, cellAt(c).z, 0);
 }`;
 
 export const momentumShader = `${header}
@@ -300,7 +306,11 @@ void main() {
   v.y += liquid.w * ((ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
-  if (carryMomentum) v += preserveVortices();
+  if (carryMomentum) {
+    // Brush strokes leave a small local drive in the two spare ink channels.
+    // It sustains the user's eddies after they release the brush.
+    v += preserveVortices() + 0.023 * cellAt(e).ba;
+  }
   v *= carryMomentum ? 0.9994 : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
@@ -413,7 +423,7 @@ void main() {
   pigmentA = mass / cap;
   vec2 center = vec2(outward.x + west, outward.y + south) * 0.5;
   float film = texture(b, uv - center * pixel()).g;
-  pigmentB = vec4(fifth / cap, film, 0, 0);
+  pigmentB = vec4(fifth / cap, film, cellAt(b).ba);
   if (fullCanvas) {
     float occupied = phase(pigmentA, pigmentB.r);
     if (occupied > 0.001) {
@@ -485,7 +495,7 @@ void main() {
   Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide, activeFace(c, vec2(0), -north));
   Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north), activeFace(c, vec2(0), north));
   pigmentA = center.first + left.first - right.first + bottom.first - top.first;
-  pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, cellAt(b).g, 0, 0);
+  pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, cellAt(b).gba);
 }`;
 
 export const volumeShader = `${header}
@@ -575,7 +585,7 @@ void main() {
   float amount = clamp(mass + local.z - local.w + correction * local.y, 0.0, 1.0);
   float ratio = amount / max(mass, 0.00001);
   pigmentA = first * ratio;
-  pigmentB = vec4(fifth * ratio, cellAt(g).r, 0, 0);
+  pigmentB = vec4(fifth * ratio, cellAt(g).r, second.ba);
 }`;
 
 export const brushShader = `${header}
@@ -596,6 +606,7 @@ void main() {
   velocity = cellAt(c);
   if (r >= radius * 1.16) return;
   float history = velocity.w;
+  vec2 wake = pigmentB.ba;
   if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
@@ -605,6 +616,10 @@ void main() {
     pigmentB.r = mix(pigmentB.r, float(ink == 4), coverage);
     pigmentB.g *= 1.0 - coverage;
     velocity.xy += offset * weight * 3.0 * strength;
+    if (carryMomentum) {
+      vec2 swirl = vec2(-offset.y, offset.x) * (0.35 * weight * strength / radius);
+      wake = clamp(wake + swirl, vec2(-0.26), vec2(0.26));
+    }
   } else if (tool == 9) {
     vec4 sumA = vec4(0);
     float sumB = 0.0;
@@ -626,8 +641,11 @@ void main() {
     velocity = texture(c, displaced);
     if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
     // The map moves the material immediately and leaves momentum behind.
-    velocity.xy += (offset - source) * (tool == 8 ? 44.0 : 32.0);
+    vec2 kick = (offset - source) * (tool == 8 ? 44.0 : 32.0);
+    velocity.xy += kick;
+    if (carryMomentum) wake = clamp(wake + 0.22 * kick, vec2(-0.26), vec2(0.26));
   }
+  pigmentB.ba = wake;
   float contact = 1.0 - smoothstep(0.70 * radius, 1.16 * radius, r);
   velocity.w = max(history, tool == 9 ? 0.0 : contact);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
