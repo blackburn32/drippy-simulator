@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#131313">
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
-  <link rel="stylesheet" href="./studio.css?v=18">
-  <script type="module" src="./studio.js?v=18"></script>
+  <link rel="stylesheet" href="./studio.css?v=19">
+  <script type="module" src="./studio.js?v=19"></script>
 </head>
 <body>
   <div class="shell">
@@ -59,7 +59,11 @@
             <button type="button" data-pattern="3" aria-pressed="false"><span class="pattern-preview rings"></span>Rings</button>
             <button type="button" data-pattern="4" aria-pressed="false"><span class="pattern-preview feather"></span>Feather</button>
             <button type="button" data-pattern="0" aria-pressed="false"><span class="pattern-preview blank"></span>Blank</button>
+            <button type="button" data-pattern="12" aria-pressed="false" aria-label="Black and white"><span class="pattern-preview monochrome"></span>B&amp;W</button>
           </div>
+          <label id="fill-option" class="check-control fill-option" for="fill-canvas" hidden>
+            <input id="fill-canvas" type="checkbox" title="Fill open areas with the first swatch and keep the tray fully liquid.">Fill canvas
+          </label>
         </section>
         <section aria-labelledby="tools-title">
           <header class="section-header"><h2 id="tools-title">Tools</h2></header>

@@ -10,11 +10,18 @@ uniform vec4 liquid;
 uniform float separation;
 uniform vec2 currentFlow;
 uniform bool carryMomentum;
+uniform bool fullCanvas;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
 vec4 cellAt(sampler2D field) { return texelFetch(field, ivec2(gl_FragCoord.xy), 0); }
 float phase(vec4 first, float fifth) { return dot(first, vec4(1.0)) + fifth; }
+void fillPigments(inout vec4 first, inout float fifth) {
+  float total = phase(first, fifth);
+  first.x += max(0.0, 1.0 - total);
+  first /= max(1.0, total);
+  fifth /= max(1.0, total);
+}
 float wax(vec2 cell) { return phase(sampleAt(a, cell), sampleAt(b, cell).r); }
 float boundary(vec2 position, vec2 axis) { return float(dot(position, axis) < 1.0); }
 float activation(float age) {
@@ -29,6 +36,7 @@ export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
+uniform bool monochrome;
 ${marbleFields}
 
 float pool(vec2 p, vec2 center, vec2 radii) {
@@ -46,7 +54,7 @@ void ribbonSeed(vec2 p) {
   main = join(main, pool(q, vec2(0.00, -0.02), vec2(0.32, 0.15)));
   float bottom = pool(q, vec2(-0.34, -0.39), vec2(0.35, 0.12));
   float top = pool(q, vec2(0.39, 0.40), vec2(0.29, 0.095));
-  float mass = 1.0 - smoothstep(-0.009, 0.009, min(main, min(top, bottom)));
+  float mass = fullCanvas ? 1.0 : 1.0 - smoothstep(-0.009, 0.009, min(main, min(top, bottom)));
   bands(veinPhase(p + vec2(-0.03, 0.015), 17.0, 0.83), pigmentA, pigmentB);
   pigmentA.x += max(0.0, 1.0 - phase(pigmentA, pigmentB.r));
   pigmentA *= mass;
@@ -56,6 +64,17 @@ void ribbonSeed(vec2 p) {
 
 void main() {
   vec2 p = (uv - 0.5) * vec2(4.0 / 3.0, 1.0);
+  if (monochrome) {
+    float waves = 6.2831853 * (3.65 * (p.y + 0.16 * sin(5.6 * p.x)) +
+                  0.31 * sin(5.0 * p.y - 3.0 * p.x));
+    float band = sin(waves);
+    float width = clamp(0.55 * fwidth(waves), 0.01, 0.93);
+    float white = smoothstep(-width, width, band);
+    pigmentA = vec4(1.0 - white, white, 0, 0);
+    pigmentB = vec4(0);
+    velocity = vec4(0, 0, 1.0 - uv.y, 0);
+    return;
+  }
   if (ribbons) {
     ribbonSeed(p);
     return;
@@ -73,6 +92,7 @@ void main() {
   float total = max(1.0, phase(pigmentA, pigmentB.r));
   pigmentA /= total;
   pigmentB /= total;
+  if (fullCanvas) fillPigments(pigmentA, pigmentB.r);
   velocity = vec4(0, 0, 1.0 - uv.y, 0);
 }`;
 
@@ -80,13 +100,31 @@ export const patternSeedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
+uniform vec2 gridStep;
+vec4 seedAverage(sampler2D ink) {
+  vec2 delta = 0.25 * gridStep;
+  return 0.25 * (texture(ink, uv + delta) + texture(ink, uv - delta)
+       + texture(ink, uv + vec2(delta.x, -delta.y)) + texture(ink, uv + vec2(-delta.x, delta.y)));
+}
 void main() {
-  vec4 first = texture(a, uv);
-  float fifth = texture(b, uv).r;
+  vec4 first = seedAverage(a);
+  float fifth = seedAverage(b).r;
   float total = max(1.0, phase(first, fifth));
   pigmentA = first / total;
   pigmentB = vec4(fifth / total, 0, 0, 0);
+  if (fullCanvas) fillPigments(pigmentA, pigmentB.r);
   velocity = vec4(0, 0, 1.0 - uv.y, 0);
+}`;
+
+export const fillShader = `${header}
+layout(location = 0) out vec4 pigmentA;
+layout(location = 1) out vec4 pigmentB;
+layout(location = 2) out vec4 velocity;
+void main() {
+  pigmentA = cellAt(a);
+  pigmentB = vec4(cellAt(b).r, 0, 0, 0);
+  fillPigments(pigmentA, pigmentB.r);
+  velocity = cellAt(c);
 }`;
 
 export const geometryShader = `${header}
@@ -327,7 +365,7 @@ Ink flux(vec2 cell, vec2 axis) {
     slopeB = minmod(2.0 * slopeB, 0.5 * (backB + aheadB));
   }
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
-  float volumeFlux = influence * (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
+  float volumeFlux = fullCanvas ? 0.0 : influence * (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
   Ink donor = left;
   if (volumeFlux < 0.0) donor = right;
   float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
@@ -360,6 +398,15 @@ void main() {
   vec2 center = vec2(outward.x + west, outward.y + south) * 0.5;
   float film = texture(b, uv - center * pixel()).g;
   pigmentB = vec4(fifth / cap, film, 0, 0);
+  if (fullCanvas) {
+    float occupied = phase(pigmentA, pigmentB.r);
+    if (occupied > 0.001) {
+      pigmentA /= occupied;
+      pigmentB.r /= occupied;
+    } else {
+      pigmentA.x = 1.0;
+    }
+  }
 }`;
 
 export const colorGuideShader = `${header}
@@ -573,22 +620,62 @@ void main() {
 export const waxDisplayShader = `${header}
 uniform vec3 palette[6];
 out vec4 color;
+
+// Catmull–Rom reconstruction combines the two center weights in one
+// filtered fetch along each axis.
+void cubicAxis(float position, out vec3 taps, out vec3 weights) {
+  float center = floor(position - 0.5) + 0.5;
+  float t = position - center;
+  float t2 = t * t, t3 = t2 * t;
+  float left = -0.5 * t + t2 - 0.5 * t3;
+  float low = 1.0 - 2.5 * t2 + 1.5 * t3;
+  float high = 0.5 * t + 2.0 * t2 - 1.5 * t3;
+  float right = -0.5 * t2 + 0.5 * t3;
+  taps = vec3(center - 1.0, center + high / (low + high), center + 2.0);
+  weights = vec3(left, low + high, right);
+}
+vec4 reconstruct(sampler2D ink, vec3 xs, vec3 ys, vec3 wx, vec3 wy) {
+  vec4 result = vec4(0);
+  for (int row = 0; row < 3; row++) {
+    for (int col = 0; col < 3; col++) {
+      result += texture(ink, vec2(xs[col], ys[row])) * wx[col] * wy[row];
+    }
+  }
+  return clamp(result, 0.0, 1.0);
+}
+
 void main() {
   vec4 first = texture(a, uv);
   float fifth = texture(b, uv).r;
   float total = phase(first, fifth);
-  float exponent = 1.0 + 0.62 * separation;
+  float dominant = max(max(first.x, first.y), max(max(first.z, first.w), fifth));
+  if (total > 0.002 && (total < 0.998 || dominant < total - 0.002)) {
+    vec3 xs, ys, wx, wy;
+    vec2 stepSize = pixel();
+    cubicAxis(uv.x / stepSize.x, xs, wx);
+    cubicAxis(uv.y / stepSize.y, ys, wy);
+    xs *= stepSize.x;
+    ys *= stepSize.y;
+    first = reconstruct(a, xs, ys, wx, wy);
+    fifth = reconstruct(b, xs, ys, wx, wy).r;
+    total = phase(first, fifth);
+  }
+  float exponent = 1.0 + 1.40 * separation;
   vec4 crisp = pow(max(first, vec4(0.0)), vec4(exponent));
   float crispFifth = pow(max(0.0, fifth), exponent);
   vec3 material = (palette[0] * crisp.x + palette[1] * crisp.y + palette[2] * crisp.z
                  + palette[3] * crisp.w + palette[4] * crispFifth) / max(phase(crisp, crispFifth), 0.001);
+  if (fullCanvas) {
+    color = vec4(pow(clamp(material, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    return;
+  }
   vec2 gradient = vec2(wax(east) - wax(-east), wax(north) - wax(-north));
   float rim = clamp(length(gradient), 0.0, 1.0);
   float light = dot(gradient, vec2(0.38, -0.66));
   vec3 bath = palette[5];
   vec3 waxColor = material * ((ribbons ? 0.99 : 0.91) + light * 0.36)
       + vec3((ribbons ? 0.009 : 0.035) + rim * 0.075 + max(0.0, light) * 0.12);
-  const float edge = 0.10;
+  float edge = clamp(0.68 * fwidth(total), 0.045, 0.12);
   float coverage = smoothstep(0.50 - edge, 0.50 + edge, total);
   color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;

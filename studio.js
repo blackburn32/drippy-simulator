@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=18";
+import { createEngine } from "./engine.js?v=19";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=18";
+import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=19";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -45,6 +45,8 @@ const currentPattern = document.querySelector("#current-pattern");
 const currentStrength = document.querySelector("#current-strength");
 const currentReverse = document.querySelector("#current-reverse");
 const currentParameters = document.querySelector("#current-parameters");
+const fillOption = document.querySelector("#fill-option");
+const fillCanvas = document.querySelector("#fill-canvas");
 const liquidPanel = document.querySelector("#liquid-settings");
 const liquidRanges = Array.from(liquidPanel.querySelectorAll("[data-liquid]"));
 const liquidSettings = Object.fromEntries(Object.entries(liquidDefaults).map(([pattern, defaults]) => [pattern, { ...defaults }]));
@@ -54,7 +56,9 @@ const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceM
 const resolution = lowPower ? 768 : 1200;
 const historyLimit = lowPower ? 6 : 8;
 
-let colors = [...themes[0]];
+let normalColors = [...themes[0]];
+const monochromeColors = ["#000000", "#ffffff", "#000000", "#ffffff", "#000000", "#000000"];
+let colors = normalColors;
 let pigmentColors;
 let selectedInk = 0;
 let selectedTool = "swirl";
@@ -69,6 +73,8 @@ let flowTime = 0;
 let flowAmount = Number(flow.value) / 100;
 let lastAnimation = 0;
 let cursorPoint;
+let filledCanvas = false;
+let fillPreference = false;
 let keyboardPoint = [0.5, 0.5];
 const pending = [];
 
@@ -122,12 +128,22 @@ function usesFluid() {
   return engine?.supportsLava && isFluidPattern(selectedPattern);
 }
 
-function showPattern(pattern) {
+function showPattern(pattern, filled = fillPreference) {
   selectedPattern = pattern;
+  const palette = pattern === MONO_PATTERN ? monochromeColors : normalColors;
+  if (colors !== palette) {
+    colors = palette;
+    updatePalette();
+  }
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
   updateHelp();
   showLiquidSettings();
   currentPanel.hidden = !usesFluid();
+  fillOption.hidden = !usesFluid();
+  filledCanvas = usesFluid() && (pattern === MONO_PATTERN || filled);
+  fillCanvas.disabled = pattern === MONO_PATTERN;
+  fillCanvas.checked = filledCanvas;
+  engine?.configureFill(filledCanvas, false);
 }
 
 function reflectRange(control) {
@@ -149,7 +165,7 @@ function showLiquidSettings() {
 
 function saveArtwork() {
   if (history.length === historyLimit) engine.recycle(history.shift().image);
-  history.push({ image: engine.snapshot(), pattern: selectedPattern });
+  history.push({ image: engine.snapshot(), pattern: selectedPattern, filledCanvas });
   undoButton.disabled = false;
 }
 
@@ -160,7 +176,8 @@ function undo() {
   flush();
   const previous = history.pop();
   engine.restore(previous.image);
-  showPattern(previous.pattern);
+  if (previous.pattern !== MONO_PATTERN) fillPreference = previous.filledCanvas;
+  showPattern(previous.pattern, previous.filledCanvas);
   render();
   schedule();
   undoButton.disabled = !history.length;
@@ -394,6 +411,16 @@ carryMomentum.addEventListener("change", () => {
   schedule();
 });
 
+fillCanvas.addEventListener("change", () => {
+  if (!usesFluid()) return;
+  finishStroke();
+  flush();
+  saveArtwork();
+  filledCanvas = fillPreference = fillCanvas.checked;
+  engine.configureFill(filledCanvas, true);
+  schedule();
+});
+
 for (const control of liquidRanges) {
   control.addEventListener("input", () => {
     const settings = liquidSettings[selectedPattern];
@@ -422,8 +449,12 @@ backgroundInput.addEventListener("input", () => {
   updatePalette();
 });
 document.querySelector("#shuffle").addEventListener("click", () => {
-  theme = (theme + 1) % themes.length;
-  colors = [...themes[theme]];
+  if (selectedPattern === MONO_PATTERN) {
+    [colors[0], colors[1]] = [colors[1], colors[0]];
+  } else {
+    theme = (theme + 1) % themes.length;
+    colors = normalColors = [...themes[theme]];
+  }
   updatePalette();
   notice.textContent = "Loaded a new ink palette.";
 });

@@ -1,12 +1,14 @@
 import {
-  brushShader, carryShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
+  brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=18";
+} from "./lava-shaders.js?v=19";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
+export const MONO_PATTERN = 12;
 export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
-export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
+export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN
+  || pattern === RIBBONS_PATTERN || pattern === MONO_PATTERN;
 const patternDefaults = { viscosity: 72, mixing: 18, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
   1: patternDefaults,
@@ -16,6 +18,7 @@ export const liquidDefaults = {
   0: patternDefaults,
   [LAVA_PATTERN]: { viscosity: 61, mixing: 12, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
+  [MONO_PATTERN]: { ...patternDefaults, mixing: 0 },
 };
 
 const localSteps = 150;
@@ -25,8 +28,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 224 : 160;
   const height = width * 3 / 4;
   const textureNames = ["a", "b", "c", "d", "e", "f", "g"];
-  const seed = compileProgram(seedShader, ["ribbons"]);
-  const seedPattern = compileProgram(patternSeedShader, ["a", "b"]);
+  const seed = compileProgram(seedShader, ["ribbons", "monochrome", "fullCanvas"]);
+  const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
+  const fill = compileProgram(fillShader, ["a", "b", "c"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
   const carry = compileProgram(carryShader, ["a", "clearMotion"]);
   const forces = compileProgram(momentumShader, [
@@ -35,14 +39,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
   const project = compileProgram(projectShader, ["a", "b", "currentFlow"]);
-  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid", "currentFlow"]);
+  const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid", "currentFlow", "fullCanvas"]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
   const separateColors = compileProgram(separateColorsShader, ["a", "b", "c", "d", "e", "separation", "currentFlow"]);
   const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation", "currentFlow"]);
   const reduce = compileProgram(sumShader, ["a"]);
   const refine = compileProgram(refineShader, [...textureNames, "separation", "currentFlow"]);
   const brushProgram = compileProgram(brushShader, ["a", "b", "c", "point", "motion", "radius", "strength", "tool", "ink", "currentFlow"]);
-  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation"]);
+  const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
 
   let current = state();
   let next = state();
@@ -72,6 +76,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let ribbons = false;
   let separation = 0;
   let carryMomentum = false;
+  let fullCanvas = false;
   const liquid = new Float32Array(4);
   const currentFlow = new Float32Array(2);
   configure(liquidDefaults[LAVA_PATTERN]);
@@ -95,6 +100,19 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (!remainingSteps) return;
     if (enabled) remainingSteps = carrySteps;
     else stopStrokeMotion();
+  }
+
+  function configureFill(enabled, applyToArtwork) {
+    if (fullCanvas === enabled) return;
+    fullCanvas = enabled;
+    if (!applyToArtwork) return;
+    if (enabled) {
+      run(fill, next.all, current.fields);
+      [current, next] = [next, current];
+    } else {
+      updateGoal();
+      refineNext = false;
+    }
   }
 
   function framebuffer(textures) {
@@ -141,6 +159,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryMomentum && remainingSteps > 0));
+    if (program.uniforms.fullCanvas) gl.uniform1i(program.uniforms.fullCanvas, Number(fullCanvas));
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, source.texture);
@@ -171,14 +190,15 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function reset(pattern, sourceTextures) {
-    ribbons = pattern === RIBBONS_PATTERN || isSeedPattern(pattern);
+    ribbons = pattern === RIBBONS_PATTERN || pattern === MONO_PATTERN || isSeedPattern(pattern);
     if (sourceTextures) {
-      run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })));
+      run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })), u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
     } else {
-      run(seed, current.all, []);
+      run(seed, current.all, [], u => gl.uniform1i(u.monochrome, Number(pattern === MONO_PATTERN)));
     }
     clearPressure();
-    updateGoal();
+    if (!fullCanvas) updateGoal();
+    else waxAdded = false;
     refineNext = false;
     remainingSteps = 0;
   }
@@ -222,7 +242,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       run(separateColors, next.all, [...current.fields, ...guideFields]);
       [current, next] = [next, current];
     }
-    if (refineNext) {
+    if (!fullCanvas && refineNext) {
       const volume = measureVolume();
       const [first, second, motion] = current.fields;
       run(refine, next.all, [first, second, volume, waxGoal, motion, volumeLayers[0], filmState]);
@@ -253,29 +273,31 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       gl.uniform1i(u.ink, ink);
     });
     [current, next] = [next, current];
-    if (mode === 5) waxAdded = true;
+    if (mode === 5 && !fullCanvas) waxAdded = true;
     if (mode !== 9) remainingSteps = carryMomentum ? carrySteps : localSteps;
   }
 
   function snapshot() {
     const saved = spare.pop() ?? state();
     current.fields.forEach((source, i) => copyField(source, saved.fields[i]));
-    return { state: saved, ribbons, remainingSteps, carryMomentum };
+    return { state: saved, ribbons, remainingSteps, carryMomentum, fullCanvas };
   }
 
   function restore(saved) {
     spare.push(current);
     current = saved.state;
     ribbons = saved.ribbons;
+    fullCanvas = saved.fullCanvas;
     clearPressure();
-    updateGoal();
+    if (!fullCanvas) updateGoal();
+    else waxAdded = false;
     refineNext = false;
     remainingSteps = saved.remainingSteps;
     if (remainingSteps > 0 && saved.carryMomentum && !carryMomentum) stopStrokeMotion();
   }
 
   return {
-    reset, advance, brush, snapshot, restore, configure, configureCurrent, configureMomentum,
+    reset, advance, brush, snapshot, restore, configure, configureCurrent, configureMomentum, configureFill,
     get moving() { return remainingSteps > 0 || currentFlow[1] !== 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),
