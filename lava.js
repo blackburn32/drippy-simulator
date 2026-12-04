@@ -1,17 +1,19 @@
 import {
   brushShader, colorGuideShader, divergenceShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=15";
+} from "./lava-shaders.js?v=16";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
-export const isSeedPattern = pattern => pattern === 1 || pattern === 3 || pattern === 4;
+export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
 export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN || pattern === RIBBONS_PATTERN;
 const patternDefaults = { viscosity: 72, mixing: 18, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
   1: patternDefaults,
+  2: patternDefaults,
   3: patternDefaults,
   4: patternDefaults,
+  0: patternDefaults,
   [LAVA_PATTERN]: { viscosity: 61, mixing: 12, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { viscosity: 79, mixing: 4, tension: 23, buoyancy: 50 },
 };
@@ -19,13 +21,13 @@ export const liquidDefaults = {
 export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const width = displayWidth >= 1000 ? 224 : 160;
   const height = width * 3 / 4;
-  const textureNames = ["a", "b", "c", "d", "e", "f"];
-  const seed = compileProgram(seedShader, ["ribbons", "gridStep"]);
+  const textureNames = ["a", "b", "c", "d", "e", "f", "g"];
+  const seed = compileProgram(seedShader, ["ribbons"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
   const forces = compileProgram(momentumShader, ["a", "b", "c", "ribbons", "liquid", "separation"]);
   const divergence = compileProgram(divergenceShader, ["a"]);
-  const pressure = compileProgram(pressureShader, ["a", "b"]);
+  const pressure = compileProgram(pressureShader, ["a", "b", "c"]);
   const project = compileProgram(projectShader, ["a", "b"]);
   const transport = compileProgram(transportShader, ["a", "b", "c", "ribbons", "liquid"]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
@@ -48,6 +50,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const provisionalVelocity = field();
   const divergenceField = field();
   const volumeLayers = [field()];
+  const filmState = field();
+  const volumeFrame = framebuffer([volumeLayers[0].texture, filmState.texture]);
   while (volumeLayers.at(-1).width > 1 || volumeLayers.at(-1).height > 1) {
     const previous = volumeLayers.at(-1);
     volumeLayers.push(field(Math.ceil(previous.width / 2), Math.ceil(previous.height / 2)));
@@ -55,6 +59,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const waxGoal = field(1, 1);
   const spare = [];
   let accumulator = 0;
+  let remainingSteps = 0;
   let waxAdded = false;
   let refineNext = false;
   let ribbons = false;
@@ -132,15 +137,16 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (sourceTextures) {
       run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })));
     } else {
-      run(seed, current.all, [], u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
+      run(seed, current.all, []);
     }
     clearPressure();
     updateGoal();
     refineNext = false;
+    remainingSteps = 0;
   }
 
   function measureVolume() {
-    run(measure, volumeLayers[0].frame, current.fields);
+    run(measure, volumeFrame, current.fields);
     for (let index = 1; index < volumeLayers.length; index++) {
       const level = volumeLayers[index];
       run(reduce, level.frame, [volumeLayers[index - 1]], undefined, level);
@@ -164,7 +170,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     run(forces, provisionalVelocity.frame, [velocity, interfaceField, colorStressField]);
     run(divergence, divergenceField.frame, [provisionalVelocity]);
     for (let i = 0; i < 18; i++) {
-      run(pressure, pressureBack.frame, [pressureFront, divergenceField]);
+      run(pressure, pressureBack.frame, [pressureFront, divergenceField, provisionalVelocity]);
       [pressureFront, pressureBack] = [pressureBack, pressureFront];
     }
     run(project, projected.frame, [provisionalVelocity, pressureFront]);
@@ -177,18 +183,21 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     }
     if (refineNext) {
       const volume = measureVolume();
-      run(refine, next.all, [current.fields[0], current.fields[1], volume, waxGoal, current.fields[2], volumeLayers[0]]);
+      const [first, second, motion] = current.fields;
+      run(refine, next.all, [first, second, volume, waxGoal, motion, volumeLayers[0], filmState]);
       [current, next] = [next, current];
     }
     refineNext = !refineNext;
   }
 
   function advance(seconds, amount) {
+    if (!remainingSteps) return;
     const stepsPerSecond = (width / 192) * (22 + 83 * amount);
     accumulator = Math.min(4, accumulator + seconds * stepsPerSecond);
-    while (accumulator >= 1) {
+    while (accumulator >= 1 && remainingSteps > 0) {
       step();
       accumulator -= 1;
+      remainingSteps -= 1;
     }
   }
 
@@ -203,6 +212,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     });
     [current, next] = [next, current];
     if (mode === 5) waxAdded = true;
+    if (mode !== 9) remainingSteps = 150;
   }
 
   function snapshot() {
@@ -212,7 +222,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, saved.fields[i].frame);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     });
-    return { state: saved, ribbons };
+    return { state: saved, ribbons, remainingSteps };
   }
 
   function restore(saved) {
@@ -222,10 +232,12 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     clearPressure();
     updateGoal();
     refineNext = false;
+    remainingSteps = saved.remainingSteps;
   }
 
   return {
     reset, advance, brush, snapshot, restore, configure,
+    get moving() { return remainingSteps > 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => spare.push(saved.state),
     render: colors => run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors)),

@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=15";
-import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=15";
+import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=16";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -22,7 +22,6 @@ export function createEngine(canvas, width) {
     }
   }
   let usingLava = false;
-  let pendingPattern = 0;
   gl.deleteShader(vertex);
   gl.viewport(0, 0, width, height);
 
@@ -99,9 +98,8 @@ export function createEngine(canvas, width) {
   }
 
   function preset(mode, seed) {
-    pendingPattern = lava && isSeedPattern(mode) ? mode : 0;
-    usingLava = Boolean(lava) && isFluidPattern(mode) && !pendingPattern;
-    if (usingLava) {
+    usingLava = Boolean(lava) && isFluidPattern(mode);
+    if (usingLava && !isSeedPattern(mode)) {
       lava.reset(mode);
       return;
     }
@@ -113,14 +111,10 @@ export function createEngine(canvas, width) {
     gl.uniform1i(pigment.uniforms.mode, mode);
     gl.uniform1f(pigment.uniforms.seed, seed);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (usingLava) lava.reset(mode, current.textures);
   }
 
   function brush(mode, point, direction, radius, strength, ink) {
-    if (pendingPattern) {
-      lava.reset(pendingPattern, current.textures);
-      pendingPattern = 0;
-      usingLava = true;
-    }
     if (usingLava) {
       lava.brush(mode, point, direction, radius, strength, ink);
       return;
@@ -160,8 +154,8 @@ export function createEngine(canvas, width) {
     bindTextures(current.textures);
     gl.useProgram(display.handle);
     gl.uniform3fv(display.uniforms["palette[0]"], colors);
-    gl.uniform1f(display.uniforms.flowTime, pendingPattern ? 0 : time);
-    gl.uniform1f(display.uniforms.flowAmount, pendingPattern ? 0 : amount);
+    gl.uniform1f(display.uniforms.flowTime, time);
+    gl.uniform1f(display.uniforms.flowAmount, amount);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -169,12 +163,11 @@ export function createEngine(canvas, width) {
     if (usingLava) return { lava: true, frame: lava.snapshot() };
     const saved = reusable.pop() ?? buffer();
     copy(current, saved, 0, 0, width, height);
-    return { lava: false, frame: saved, pendingPattern };
+    return { lava: false, frame: saved };
   }
 
   function restore(saved) {
     usingLava = saved.lava;
-    pendingPattern = saved.pendingPattern ?? 0;
     if (usingLava) {
       lava.restore(saved.frame);
       return;
@@ -191,7 +184,7 @@ export function createEngine(canvas, width) {
   return {
     preset, brush, render, snapshot, restore, recycle,
     supportsLava: Boolean(lava),
-    get idlePattern() { return Boolean(pendingPattern); },
+    get moving() { return !usingLava || lava.moving; },
     configureLiquid: settings => lava?.configure(settings),
     advance: (seconds, amount) => { if (usingLava) lava.advance(seconds, amount); },
     settleBrush: () => { if (usingLava) lava.settleBrush(); },

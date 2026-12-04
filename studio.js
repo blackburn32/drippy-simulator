@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=15";
+import { createEngine } from "./engine.js?v=16";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=15";
+import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=16";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -155,6 +155,7 @@ function undo() {
   engine.restore(previous.image);
   showPattern(previous.pattern);
   render();
+  schedule();
   undoButton.disabled = !history.length;
   notice.textContent = "Undid last artwork change.";
 }
@@ -172,7 +173,7 @@ function flush(seconds = 0) {
   pending.length = 0;
   if (playing && flowAmount && seconds) engine.advance(seconds, flowAmount);
   render();
-  if ((playing && flowAmount && !engine.idlePattern) || settling) schedule();
+  if ((playing && flowAmount && engine.moving) || settling) schedule();
 }
 
 function render() {

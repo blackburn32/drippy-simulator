@@ -4,23 +4,27 @@ import { brushMap } from "./brush-map.js?v=15";
 const header = `#version 300 es
 precision highp float;
 in vec2 uv;
-uniform sampler2D a, b, c, d, e, f;
+uniform sampler2D a, b, c, d, e, f, g;
 uniform bool ribbons;
 uniform vec4 liquid;
 uniform float separation;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
 vec4 sampleAt(sampler2D field, vec2 cell) { return texture(field, uv + cell * pixel()); }
+vec4 cellAt(sampler2D field) { return texelFetch(field, ivec2(gl_FragCoord.xy), 0); }
 float phase(vec4 first, float fifth) { return dot(first, vec4(1.0)) + fifth; }
 float wax(vec2 cell) { return phase(sampleAt(a, cell), sampleAt(b, cell).r); }
 float boundary(vec2 position, vec2 axis) { return float(dot(position, axis) < 1.0); }
+float activation(float age) { return smoothstep(0.035, 0.30, age); }
+float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
+  return activation(min(sampleAt(velocity, position).w, sampleAt(velocity, position + delta).w));
+}
 `;
 
 export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
-uniform vec2 gridStep;
 ${marbleFields}
 
 float pool(vec2 p, vec2 center, vec2 radii) {
@@ -29,14 +33,6 @@ float pool(vec2 p, vec2 center, vec2 radii) {
 float join(float x, float y) {
   float overlap = max(0.038 - abs(x - y), 0.0);
   return min(x, y) - overlap * overlap / 0.152;
-}
-
-float stream(vec2 position) {
-  vec2 wall = sin(3.14159265 * position);
-  vec2 p = position - 0.5;
-  float rolls = sin(5.0 * p.x - 2.8 * p.y) + 0.42 * cos(9.5 * p.x + 6.0 * p.y);
-  float envelope = wall.x * wall.y;
-  return 0.048 * envelope * envelope * rolls;
 }
 
 void ribbonSeed(vec2 p) {
@@ -51,11 +47,7 @@ void ribbonSeed(vec2 p) {
   pigmentA.x += max(0.0, 1.0 - phase(pigmentA, pigmentB.r));
   pigmentA *= mass;
   pigmentB *= mass;
-  // A discrete curl gives each face its initial velocity with closed walls.
-  vec2 corner = uv + gridStep * 0.5;
-  float flow = stream(corner);
-  vec2 motion = vec2(flow - stream(corner - gridStep * north), stream(corner - gridStep * east) - flow) / gridStep.y;
-  velocity = vec4(motion, 1.0 - uv.y, 0);
+  velocity = vec4(0, 0, 1.0 - uv.y, 0);
 }
 
 void main() {
@@ -165,7 +157,13 @@ vec2 colorCapillaryForce() {
 }
 
 void main() {
-  vec3 state = texture(a, uv).rgb;
+  vec4 previous = cellAt(a);
+  float age = previous.w * 0.975;
+  if (age <= 0.035) {
+    momentum = vec4(0, 0, previous.z, 0);
+    return;
+  }
+  vec3 state = previous.xyz;
   vec3 left = sampleAt(a, -east).rgb, right = sampleAt(a, east).rgb;
   vec3 bottom = sampleAt(a, -north).rgb, top = sampleAt(a, north).rgb;
   // Velocity components live on the right and top faces of each cell.
@@ -198,9 +196,9 @@ void main() {
 
   v *= ribbons ? 0.996 : 0.989;
   v = clamp(v, vec2(-0.39), vec2(0.39));
-  v.x *= boundary(uv + east * pixel(), east);
-  v.y *= boundary(uv + north * pixel(), north);
-  momentum = vec4(v, heat, 0);
+  v.x *= boundary(uv + east * pixel(), east) * activation(min(age, 0.975 * sampleAt(a, east).w));
+  v.y *= boundary(uv + north * pixel(), north) * activation(min(age, 0.975 * sampleAt(a, north).w));
+  momentum = vec4(v, heat, age);
 }`;
 
 export const divergenceShader = `${header}
@@ -217,22 +215,26 @@ out vec4 result;
 void main() {
   vec2 h = pixel();
   vec4 open = vec4(greaterThanEqual(uv, h), lessThan(uv + h, vec2(1.0)));
+  open *= vec4(activeFace(c, vec2(0), -east), activeFace(c, vec2(0), -north),
+               activeFace(c, vec2(0), east), activeFace(c, vec2(0), north));
+  float connected = dot(open, vec4(1.0));
   float neighbors = dot(open, vec4(sampleAt(a, -east).r, sampleAt(a, -north).r,
                                   sampleAt(a, east).r, sampleAt(a, north).r));
-  float target = (neighbors - texture(b, uv).r) / dot(open, vec4(1.0));
-  result = vec4(mix(texture(a, uv).r, target, 0.8), 0, 0, 0);
+  float target = (neighbors - texture(b, uv).r) / max(0.001, connected);
+  result = vec4(connected > 0.001 ? mix(texture(a, uv).r, target, 0.8) : 0.0, 0, 0, 0);
 }`;
 
 export const projectShader = `${header}
 out vec4 result;
 void main() {
-  vec3 v = texture(a, uv).xyz;
+  vec4 v = cellAt(a);
   float pressure = texture(b, uv).r;
-  v.xy -= vec2(sampleAt(b, east).r, sampleAt(b, north).r) - pressure;
+  vec2 open = vec2(activeFace(a, vec2(0), east), activeFace(a, vec2(0), north));
+  v.xy -= open * (vec2(sampleAt(b, east).r, sampleAt(b, north).r) - pressure);
   v.xy = clamp(v.xy, vec2(-0.44), vec2(0.44));
   v.x *= boundary(uv + east * pixel(), east);
   v.y *= boundary(uv + north * pixel(), north);
-  result = vec4(v, 0);
+  result = v;
 }`;
 
 export const transportShader = `${header}
@@ -250,6 +252,8 @@ Ink flux(vec2 cell, vec2 axis) {
   if (dot(uv + cell * pixel(), axis) < 0.0 || dot(uv + (cell + axis) * pixel(), axis) >= 1.0) {
     return Ink(vec4(0), 0.0);
   }
+  float influence = activeFace(c, cell, axis);
+  if (influence <= 0.0) return Ink(vec4(0), 0.0);
   float speed = dot(sampleAt(c, cell).xy, axis);
   Ink left = at(cell), right = at(cell + axis);
   Ink upwind = left, across = right;
@@ -269,11 +273,11 @@ Ink flux(vec2 cell, vec2 axis) {
     slopeB = minmod(2.0 * slopeB, 0.5 * (backB + aheadB));
   }
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
-  float volumeFlux = (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
+  float volumeFlux = influence * (ribbons ? 0.046 : 0.055) * (leftMass - rightMass);
   Ink donor = left;
   if (volumeFlux < 0.0) donor = right;
   float transport = volumeFlux / max(0.001, phase(donor.a, donor.b));
-  float mixing = liquid.y * (1.0 - abs(speed)) * min(leftMass, rightMass);
+  float mixing = influence * liquid.y * (1.0 - abs(speed)) * min(leftMass, rightMass);
   vec4 first = speed * (upwind.a + correction * slopeA) + transport * donor.a
       + mixing * (left.a / max(0.001, leftMass) - right.a / max(0.001, rightMass));
   float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b
@@ -282,6 +286,11 @@ Ink flux(vec2 cell, vec2 axis) {
 }
 
 void main() {
+  if (cellAt(c).w <= 0.035) {
+    pigmentA = cellAt(a);
+    pigmentB = cellAt(b);
+    return;
+  }
   Ink here = at(vec2(0));
   Ink right = flux(vec2(0), east), left = flux(-east, east);
   Ink top = flux(vec2(0), north), bottom = flux(-north, north);
@@ -294,7 +303,9 @@ void main() {
   float fifth = max(0.0, here.b * volume - right.b + left.b - top.b + bottom.b);
   float cap = max(1.0, phase(mass, fifth));
   pigmentA = mass / cap;
-  pigmentB = vec4(fifth / cap, 0, 0, 0);
+  vec2 center = vec2(outward.x + west, outward.y + south) * 0.5;
+  float film = texture(b, uv - center * pixel()).g;
+  pigmentB = vec4(fifth / cap, film, 0, 0);
 }`;
 
 export const colorGuideShader = `${header}
@@ -322,7 +333,8 @@ Ink inkAt(sampler2D first, sampler2D fifth, vec2 cell) {
 
 // Swap equal amounts through a shared face, sending each pigment toward its
 // own phase. The per-face budget keeps the update nonnegative without clipping.
-Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide) {
+Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide, float influence) {
+  if (influence <= 0.0) return Ink(vec4(0), 0.0);
   float leftVolume = phase(leftGuide.first, leftGuide.fifth);
   float rightVolume = phase(rightGuide.first, rightGuide.fifth);
   if (min(leftVolume, rightVolume) < 0.001) return Ink(vec4(0), 0.0);
@@ -336,26 +348,32 @@ Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide) {
   float totalRight = phase(fromRight, fifthRight);
   float exchangeable = min(totalLeft, totalRight);
   if (exchangeable < 0.00001) return Ink(vec4(0), 0.0);
-  float amount = 0.19 * separation * exchangeable;
+  float amount = 0.19 * separation * influence * exchangeable;
   float leftScale = amount / totalLeft;
   float rightScale = amount / totalRight;
   return Ink(leftScale * fromLeft - rightScale * fromRight, leftScale * fifthLeft - rightScale * fifthRight);
 }
 
 void main() {
+  velocity = cellAt(c);
+  if (velocity.w <= 0.035) {
+    pigmentA = cellAt(a);
+    pigmentB = cellAt(b);
+    return;
+  }
   Ink center = inkAt(a, b, vec2(0));
   Ink guide = inkAt(d, e, vec2(0));
-  Ink left = exchange(inkAt(a, b, -east), center, inkAt(d, e, -east), guide);
-  Ink right = exchange(center, inkAt(a, b, east), guide, inkAt(d, e, east));
-  Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide);
-  Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north));
+  Ink left = exchange(inkAt(a, b, -east), center, inkAt(d, e, -east), guide, activeFace(c, vec2(0), -east));
+  Ink right = exchange(center, inkAt(a, b, east), guide, inkAt(d, e, east), activeFace(c, vec2(0), east));
+  Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide, activeFace(c, vec2(0), -north));
+  Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north), activeFace(c, vec2(0), north));
   pigmentA = center.first + left.first - right.first + bottom.first - top.first;
-  pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, 0, 0, 0);
-  velocity = texture(c, uv);
+  pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, cellAt(b).g, 0, 0);
 }`;
 
 export const volumeShader = `${header}
-out vec4 result;
+layout(location = 0) out vec4 result;
+layout(location = 1) out vec4 filmState;
 
 float separatingContact(vec2 axis) {
   vec4 minus = sampleAt(a, -axis), plus = sampleAt(a, axis);
@@ -366,25 +384,37 @@ float separatingContact(vec2 axis) {
   float stretch = dot(flowDelta, normal);
   float slip = abs(dot(flowDelta, vec2(-normal.y, normal.x)));
   float pulling = max(0.0, stretch + 0.32 * slip);
-  return smoothstep(0.08, 0.64, unlike) * smoothstep(0.017, 0.13, pulling);
+  return smoothstep(0.08, 0.64, unlike) * smoothstep(0.035, 0.21, pulling);
 }
 
 void main() {
-  float mass = clamp(wax(vec2(0)), 0.0, 1.0);
-  float mobility = mass * (1.0 - mass);
-  float film = 0.0;
+  vec4 fifth = cellAt(b);
+  float mass = clamp(phase(cellAt(a), fifth.r), 0.0, 1.0);
+  float influence = activation(cellAt(c).w);
+  if (influence <= 0.0) {
+    result = vec4(mass, 0, 0, 0);
+    filmState = vec4(0);
+    return;
+  }
+  float mobility = influence * mass * (1.0 - mass);
+  float opening = 0.0;
   float wetting = smoothstep(0.48, 0.96, separation);
   if (wetting > 0.0) {
     // Clear liquid enters as unlike colors pull past or away from each other.
     // A resting or compressing contact stays flush.
     float straight = max(separatingContact(1.47 * east), separatingContact(1.47 * north));
     float diagonal = max(separatingContact(vec2(1.04, 1.04)), separatingContact(vec2(1.04, -1.04)));
-    film = wetting * max(straight, diagonal);
+    opening = wetting * max(straight, diagonal);
   }
+  // Remember whether a gap is opening so a one-frame change in strain
+  // cannot repeatedly toggle the visible edge.
+  float strain = mix(fifth.g, opening, opening > fifth.g ? 0.15 : 0.055);
+  filmState = vec4(strain, 0, 0, 0);
+  float film = wetting * smoothstep(0.22, 0.67, strain);
   float credit = mobility * (1.0 - 0.98 * film);
   float reaction = ribbons ? 0.36 : 0.42;
   float regularization = reaction * mobility * (2.0 * mass - 1.0) * (1.0 - 0.72 * film);
-  float drainage = 0.49 * film * mass;
+  float drainage = 0.29 * influence * film * mass;
   result = vec4(mass, credit, regularization, drainage);
 }`;
 
@@ -407,10 +437,17 @@ layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
 void main() {
-  vec4 first = texture(a, uv);
-  float fifth = texture(b, uv).r;
+  vec4 first = cellAt(a);
+  vec4 second = cellAt(b);
+  float fifth = second.r;
   float mass = phase(first, fifth);
-  vec4 local = texture(f, uv);
+  vec4 local = cellAt(f);
+  velocity = cellAt(e);
+  if (activation(velocity.w) <= 0.0) {
+    pigmentA = first;
+    pigmentB = second;
+    return;
+  }
   vec4 totals = texelFetch(c, ivec2(0), 0);
   float goal = texelFetch(d, ivec2(0), 0).r;
   // Redistribute wax displaced by the bath film onto free surfaces,
@@ -421,8 +458,7 @@ void main() {
   float amount = clamp(mass + local.z - local.w + correction * local.y, 0.0, 1.0);
   float ratio = amount / max(mass, 0.00001);
   pigmentA = first * ratio;
-  pigmentB = vec4(fifth * ratio, 0, 0, 0);
-  velocity = texture(e, uv);
+  pigmentB = vec4(fifth * ratio, cellAt(g).r, 0, 0);
 }`;
 
 export const brushShader = `${header}
@@ -438,15 +474,18 @@ void main() {
   vec2 offset = (uv - point) * scale;
   float r = length(offset);
   float weight = 1.0 - smoothstep(0.0, radius, r);
-  pigmentA = texture(a, uv);
-  pigmentB = texture(b, uv);
-  velocity = texture(c, uv);
+  pigmentA = cellAt(a);
+  pigmentB = cellAt(b);
+  velocity = cellAt(c);
+  if (r >= radius * 1.16) return;
+  float history = velocity.w;
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
     float coverage = 1.0 - smoothstep(drop - pixel().y, drop + pixel().y, r);
     vec4 chosen = vec4(float(ink == 0), float(ink == 1), float(ink == 2), float(ink == 3));
     pigmentA = mix(pigmentA, chosen, coverage);
     pigmentB.r = mix(pigmentB.r, float(ink == 4), coverage);
+    pigmentB.g *= 1.0 - coverage;
     velocity.xy += offset * weight * 3.0 * strength;
   } else if (tool == 9) {
     vec4 sumA = vec4(0);
@@ -461,7 +500,7 @@ void main() {
     float blend = 0.65 * strength * weight * step(0.0001, phase(sumA, sumB));
     pigmentA = mix(pigmentA, sumA * amount, blend);
     pigmentB.r = mix(pigmentB.r, sumB * amount, blend);
-  } else {
+  } else if (weight > 0.0) {
     vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
     vec2 displaced = point + source / scale;
     pigmentA = texture(a, displaced);
@@ -470,6 +509,8 @@ void main() {
     // The map moves the material immediately and leaves momentum behind.
     velocity.xy += (offset - source) * (tool == 8 ? 44.0 : 32.0);
   }
+  float contact = 1.0 - smoothstep(0.70 * radius, 1.16 * radius, r);
+  velocity.w = max(history, tool == 9 ? 0.0 : contact);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
 
@@ -491,7 +532,7 @@ void main() {
   vec3 bath = palette[5];
   vec3 waxColor = material * ((ribbons ? 0.99 : 0.91) + light * 0.36)
       + vec3((ribbons ? 0.009 : 0.035) + rim * 0.075 + max(0.0, light) * 0.12);
-  float edge = clamp(fwidth(total) * 0.8, 0.058, 0.15);
+  const float edge = 0.10;
   float coverage = smoothstep(0.50 - edge, 0.50 + edge, total);
   color = vec4(pow(clamp(mix(bath, waxColor, coverage), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;
