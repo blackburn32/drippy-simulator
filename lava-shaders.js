@@ -178,7 +178,8 @@ void main() {
 }`;
 
 export const carryShader = `${header}
-out vec4 result;
+layout(location = 0) out vec4 result;
+layout(location = 1) out vec4 vorticity;
 uniform bool clearMotion;
 
 float incoming(vec2 offset) {
@@ -186,12 +187,13 @@ float incoming(vec2 offset) {
   vec2 velocity = 0.5 * (neighbor.xy
       + vec2(sampleAt(a, offset - east).x, sampleAt(a, offset - north).y));
   float forward = max(0.0, dot(velocity, -offset));
-  float reach = smoothstep(0.008, 0.11, forward + 0.56 * length(velocity));
+  float reach = smoothstep(0.003, 0.075, forward + 0.58 * length(velocity));
   return 0.963 * neighbor.w * reach;
 }
 
 void main() {
   result = cellAt(a);
+  vorticity = vec4(0);
   if (clearMotion) {
     result = vec4(0, 0, result.z, 0);
     return;
@@ -200,6 +202,9 @@ void main() {
   // This pass transfers the active area without injecting any velocity.
   float fromNearby = max(max(incoming(-east), incoming(east)), max(incoming(-north), incoming(north)));
   result.w = max(result.w, fromNearby);
+  float curl = 0.5 * (sampleAt(a, east).y - sampleAt(a, -east).y
+                    - sampleAt(a, north).x + sampleAt(a, -north).x);
+  vorticity.r = curl;
 }`;
 
 export const momentumShader = `${header}
@@ -246,9 +251,19 @@ vec2 colorCapillaryForce() {
   return vec2(right.x - here.x, top.z - here.z) + 0.25 * vec2(transverseX, transverseY);
 }
 
+vec2 preserveVortices() {
+  // Restore rotational detail lost by transport on the coarse grid.
+  vec2 gradient = vec2(abs(sampleAt(d, east).r) - abs(sampleAt(d, -east).r),
+                       abs(sampleAt(d, north).r) - abs(sampleAt(d, -north).r));
+  vec2 normal = gradient * inversesqrt(dot(gradient, gradient) + 0.00016);
+  float curl = cellAt(d).r;
+  float strength = 0.10 * (1.10 - 2.0 * liquid.x);
+  return clamp(strength * curl * vec2(normal.y, -normal.x), vec2(-0.018), vec2(0.018));
+}
+
 void main() {
   vec4 previous = cellAt(a);
-  float decay = carryMomentum ? 0.991 : 0.975;
+  float decay = carryMomentum ? 1.0 : 0.975;
   float age = previous.w > 0.035 ? previous.w * decay : 0.0;
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
@@ -285,7 +300,8 @@ void main() {
   v.y += liquid.w * ((ribbons ? 0.013 : 0.009) * (faceHeat - roomTemperature)
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
-  v *= carryMomentum ? 0.997 : (ribbons ? 0.996 : 0.989);
+  if (carryMomentum) v += preserveVortices();
+  v *= carryMomentum ? 0.9994 : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east) * activation(min(age, decay * sampleAt(a, east).w));

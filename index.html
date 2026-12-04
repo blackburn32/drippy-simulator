@@ -7,7 +7,7 @@
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
   <link rel="stylesheet" href="./studio.css?v=19">
-  <script type="module" src="./studio.js?v=19"></script>
+  <script type="module" src="./studio.js?v=20"></script>
 </head>
 <body>
   <div class="shell">
@@ -102,7 +102,7 @@
             <label class="check-control momentum-control" for="carry-momentum">
               <input id="carry-momentum" type="checkbox" aria-describedby="momentum-help">Carry momentum
             </label>
-            <p class="sr-only" id="momentum-help">Let tool motion travel into nearby liquid and gradually settle.</p>
+            <p class="sr-only" id="momentum-help">Keep liquid motion running after a tool stroke. Pause or turn this off to stop the motion.</p>
             <label for="current-pattern">Current</label>
             <select id="current-pattern">
               <option value="0">Off</option>
