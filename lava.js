@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=35";
+} from "./lava-shaders.js?v=36";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -35,17 +35,17 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const carry = compileProgram(carryShader, ["a", "viscosity"]);
   const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c", "currentFlow"]);
   const forces = compileProgram(momentumShader, [
-    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope", "toolFlow", "viscosity",
+    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "wakeDecay", "toolFlow", "viscosity",
   ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
   const project = compileProgram(projectShader, ["a", "b", "currentFlow"]);
   const transport = compileProgram(transportShader, [
-    "a", "b", "c", "ribbons", "liquid", "currentFlow", "fullCanvas", "carryMomentum", "carryEnvelope", "viscosity",
+    "a", "b", "c", "ribbons", "liquid", "currentFlow", "fullCanvas", "carryMomentum", "viscosity",
   ]);
   const colorGuide = compileProgram(colorGuideShader, ["a", "b"]);
   const separateColors = compileProgram(separateColorsShader, [
-    "a", "b", "c", "d", "e", "separation", "currentFlow", "carryMomentum", "carryEnvelope",
+    "a", "b", "c", "d", "e", "separation", "currentFlow", "carryMomentum",
   ]);
   const measure = compileProgram(volumeShader, ["a", "b", "c", "ribbons", "separation", "currentFlow"]);
   const reduce = compileProgram(sumShader, ["a"]);
@@ -80,7 +80,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const spare = [];
   let accumulator = 0;
   let remainingSteps = 0;
-  let carryDuration = carrySteps;
+  let wakeDuration = carrySteps;
   let waxAdded = false;
   let refineNext = false;
   let ribbons = false;
@@ -96,6 +96,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
 
   function configure({ viscosity, mixing, tension, buoyancy }) {
     viscosityAmount = viscosity / 100;
+    const thick = Math.max(0, (viscosityAmount - 0.45) / 0.55);
+    const grip = thick * thick * (3 - 2 * thick);
+    const newDuration = Math.round(carrySteps * (1 - 0.71 * grip));
+    if (carryRunning) remainingSteps = Math.ceil(remainingSteps * newDuration / wakeDuration);
+    wakeDuration = newDuration;
     const paint = Math.min(1, viscosity / 60);
     toolFlow = 1 - paint * paint * (3 - 2 * paint);
     // Keep explicit diffusion within the grid solver's stable range.
@@ -121,10 +126,8 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function startCarry() {
-    const paint = Math.max(0, (viscosityAmount - 0.45) / 0.55);
-    const grip = paint * paint * (3 - 2 * paint);
-    carryDuration = Math.round(carrySteps * (1 - 0.71 * grip));
-    remainingSteps = carryDuration;
+    // This bound schedules frames. It does not control the strength of a wake.
+    remainingSteps = wakeDuration;
     carryRunning = true;
   }
 
@@ -187,10 +190,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.viscosity) gl.uniform1f(program.uniforms.viscosity, viscosityAmount);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
-    if (program.uniforms.carryEnvelope) {
-      const t = Math.min(1, remainingSteps / carryDuration);
-      gl.uniform1f(program.uniforms.carryEnvelope, t * t * (3 - 2 * t));
-    }
+    if (program.uniforms.wakeDecay) gl.uniform1f(program.uniforms.wakeDecay, 1.05 / wakeDuration);
     if (program.uniforms.fullCanvas) gl.uniform1i(program.uniforms.fullCanvas, Number(fullCanvas));
     sources.forEach((source, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -317,7 +317,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   function snapshot() {
     const saved = spare.pop() ?? state();
     current.fields.forEach((source, i) => copyField(source, saved.fields[i]));
-    return { state: saved, ribbons, remainingSteps, carryRunning, carryDuration, fullCanvas };
+    return { state: saved, ribbons, remainingSteps, carryRunning, wakeDuration, fullCanvas };
   }
 
   function restore(saved) {
@@ -331,8 +331,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     refineNext = false;
     carryRunning = carryMomentum && saved.remainingSteps > 0;
     remainingSteps = saved.remainingSteps;
-    carryDuration = saved.carryDuration;
-    if (carryRunning && !saved.carryRunning) startCarry();
+    if (carryRunning) {
+      if (saved.carryRunning) remainingSteps = Math.ceil(remainingSteps * wakeDuration / saved.wakeDuration);
+      else startCarry();
+    }
     if (saved.carryRunning && !carryMomentum) stopStrokeMotion();
   }
 

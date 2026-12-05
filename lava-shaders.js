@@ -11,7 +11,6 @@ uniform float separation;
 uniform float viscosity;
 uniform vec2 currentFlow;
 uniform bool carryMomentum;
-uniform float carryEnvelope;
 uniform bool fullCanvas;
 const vec2 east = vec2(1, 0), north = vec2(0, 1);
 vec2 pixel() { return 1.0 / vec2(textureSize(a, 0)); }
@@ -29,11 +28,17 @@ float boundary(vec2 position, vec2 axis) { return float(dot(position, axis) < 1.
 float activation(float age) {
   return max(smoothstep(0.035, 0.30, age), smoothstep(0.0, 0.30, abs(currentFlow.y)));
 }
-float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
-  return activation(min(sampleAt(velocity, position).w, sampleAt(velocity, position + delta).w));
+float faceAge(sampler2D velocity, vec2 position, vec2 delta) {
+  return min(sampleAt(velocity, position).w, sampleAt(velocity, position + delta).w);
 }
-float strokeFade() {
-  return carryMomentum && currentFlow.y == 0.0 ? carryEnvelope : 1.0;
+float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
+  return activation(faceAge(velocity, position, delta));
+}
+float wakeFade(float age) {
+  return smoothstep(0.035, 0.65, age);
+}
+float strokeFade(float age) {
+  return carryMomentum && currentFlow.y == 0.0 ? wakeFade(age) : 1.0;
 }
 float paintGrip() {
   return smoothstep(0.45, 1.0, viscosity);
@@ -255,7 +260,7 @@ void main() {
 
 export const momentumShader = `${header}
 out vec4 momentum;
-uniform float toolFlow;
+uniform float toolFlow, wakeDecay;
 
 float paintResponse() {
   return (viscosity - 0.45) / (viscosity < 0.45 ? 0.45 : 0.55);
@@ -321,10 +326,13 @@ vec2 preserveVortices() {
 
 void main() {
   vec4 previous = cellAt(a);
-  float coast = strokeFade();
   float wakeGrip = currentFlow.y == 0.0 ? paintGrip() : 0.0;
-  float decay = carryMomentum ? mix(0.999, 0.987, wakeGrip) : mix(0.975, 0.984, toolFlow);
-  float age = previous.w > 0.035 ? previous.w * decay : 0.0;
+  float decay = mix(0.975, 0.984, toolFlow);
+  // Each cell spends its own wake budget. A later stroke only refreshes the
+  // cells it touches, and propagation can only pass on a weaker budget.
+  float age = carryMomentum ? max(0.0, previous.w - wakeDecay) : previous.w * decay;
+  if (age <= 0.035) age = 0.0;
+  float coast = strokeFade(age);
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
     return;
@@ -371,13 +379,15 @@ void main() {
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
   if (carryMomentum) {
-    v += preserveVortices() * carryEnvelope * (1.0 - 0.85 * combed) * mix(1.0, 0.28, wakeGrip);
+    v += preserveVortices() * wakeFade(age) * (1.0 - 0.85 * combed) * mix(1.0, 0.28, wakeGrip);
   }
   v *= carryMomentum ? mix(0.9988, 0.985, wakeGrip) : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
-  v.x *= boundary(uv + east * pixel(), east) * activation(min(age, decay * sampleAt(a, east).w));
-  v.y *= boundary(uv + north * pixel(), north) * activation(min(age, decay * sampleAt(a, north).w));
+  vec2 nearby = vec2(sampleAt(a, east).w, sampleAt(a, north).w);
+  nearby = carryMomentum ? max(vec2(0), nearby - wakeDecay) : nearby * decay;
+  v.x *= boundary(uv + east * pixel(), east) * activation(min(age, nearby.x));
+  v.y *= boundary(uv + north * pixel(), north) * activation(min(age, nearby.y));
   momentum = vec4(v, heat, age);
 }`;
 
@@ -426,16 +436,21 @@ Ink at(vec2 offset) { return Ink(sampleAt(a, offset), sampleAt(b, offset).r); }
 vec4 minmod(vec4 x, vec4 y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
 float minmod(float x, float y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
 
+vec2 faceMotion(vec2 cell, vec2 axis) {
+  if (dot(uv + cell * pixel(), axis) < 0.0 || dot(uv + (cell + axis) * pixel(), axis) >= 1.0) {
+    return vec2(0.0);
+  }
+  vec4 velocity = sampleAt(c, cell);
+  float age = min(velocity.w, sampleAt(c, cell + axis).w);
+  return vec2(strokeFade(age) * dot(velocity.xy, axis), activation(age));
+}
+
 // Each face uses one shared flux for its two cells. The limiter preserves
 // small necks and keeps the transported pigment within its neighboring range.
-Ink flux(vec2 cell, vec2 axis) {
-  if (dot(uv + cell * pixel(), axis) < 0.0 || dot(uv + (cell + axis) * pixel(), axis) >= 1.0) {
-    return Ink(vec4(0), 0.0);
-  }
-  float influence = activeFace(c, cell, axis);
+Ink flux(vec2 cell, vec2 axis, vec2 flow) {
+  float influence = flow.y;
   if (influence <= 0.0) return Ink(vec4(0), 0.0);
-  // Fade visible transport once per step while the pressure solve uses the stored velocity.
-  float speed = strokeFade() * dot(sampleAt(c, cell).xy, axis);
+  float speed = flow.x;
   Ink left = at(cell), right = at(cell + axis);
   Ink upwind = left, across = right;
   if (speed < 0.0) {
@@ -475,12 +490,12 @@ void main() {
     return;
   }
   Ink here = at(vec2(0));
-  Ink right = flux(vec2(0), east), left = flux(-east, east);
-  Ink top = flux(vec2(0), north), bottom = flux(-north, north);
-  float fade = strokeFade();
-  vec2 outward = fade * texture(c, uv).xy;
-  float west = fade * sampleAt(c, -east).x * float(uv.x >= pixel().x);
-  float south = fade * sampleAt(c, -north).y * float(uv.y >= pixel().y);
+  vec2 rightFlow = faceMotion(vec2(0), east), leftFlow = faceMotion(-east, east);
+  vec2 topFlow = faceMotion(vec2(0), north), bottomFlow = faceMotion(-north, north);
+  Ink right = flux(vec2(0), east, rightFlow), left = flux(-east, east, leftFlow);
+  Ink top = flux(vec2(0), north, topFlow), bottom = flux(-north, north, bottomFlow);
+  vec2 outward = vec2(rightFlow.x, topFlow.x);
+  float west = leftFlow.x, south = bottomFlow.x;
   // Remove the residual compression of a spatially uniform material.
   float volume = 1.0 + outward.x + outward.y - west - south;
   vec4 mass = max(vec4(0), here.a * volume - right.a + left.a - top.a + bottom.a);
@@ -542,10 +557,15 @@ Ink exchange(Ink left, Ink right, Ink leftGuide, Ink rightGuide, float influence
   float totalRight = phase(fromRight, fifthRight);
   float exchangeable = min(totalLeft, totalRight);
   if (exchangeable < 0.00001) return Ink(vec4(0), 0.0);
-  float amount = 0.24 * separation * strokeFade() * influence * exchangeable;
+  float amount = 0.24 * separation * influence * exchangeable;
   float leftScale = amount / totalLeft;
   float rightScale = amount / totalRight;
   return Ink(leftScale * fromLeft - rightScale * fromRight, leftScale * fifthLeft - rightScale * fifthRight);
+}
+
+float exchangeInfluence(vec2 axis) {
+  float age = faceAge(c, vec2(0), axis);
+  return activation(age) * strokeFade(age);
 }
 
 void main() {
@@ -557,10 +577,10 @@ void main() {
   }
   Ink center = inkAt(a, b, vec2(0));
   Ink guide = inkAt(d, e, vec2(0));
-  Ink left = exchange(inkAt(a, b, -east), center, inkAt(d, e, -east), guide, activeFace(c, vec2(0), -east));
-  Ink right = exchange(center, inkAt(a, b, east), guide, inkAt(d, e, east), activeFace(c, vec2(0), east));
-  Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide, activeFace(c, vec2(0), -north));
-  Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north), activeFace(c, vec2(0), north));
+  Ink left = exchange(inkAt(a, b, -east), center, inkAt(d, e, -east), guide, exchangeInfluence(-east));
+  Ink right = exchange(center, inkAt(a, b, east), guide, inkAt(d, e, east), exchangeInfluence(east));
+  Ink bottom = exchange(inkAt(a, b, -north), center, inkAt(d, e, -north), guide, exchangeInfluence(-north));
+  Ink top = exchange(center, inkAt(a, b, north), guide, inkAt(d, e, north), exchangeInfluence(north));
   pigmentA = center.first + left.first - right.first + bottom.first - top.first;
   pigmentB = vec4(center.fifth + left.fifth - right.fifth + bottom.fifth - top.fifth, cellAt(b).g, 0, 0);
 }`;
