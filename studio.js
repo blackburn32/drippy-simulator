@@ -1,8 +1,8 @@
-import { createEngine } from "./engine.js?v=40";
+import { createEngine } from "./engine.js?v=41";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN, RELEASE_STROKE } from "./lava.js?v=40";
-import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL, photoColorCounts } from "./setup.js?v=3";
-import { photoPigments, readPhoto } from "./photo.js?v=2";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=41";
+import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL, PHOTO_COLOR_COUNT } from "./setup.js?v=4";
+import { photoPigments, readPhoto } from "./photo.js?v=3";
 
 const tools = {
   drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
@@ -10,6 +10,7 @@ const tools = {
   swirl: { mode: 7, help: "Hold in place or drag across the canvas to swirl the ink." },
   comb: { mode: 8, help: "Drag through the ink to rake several grooves at once." },
 };
+const releaseStroke = "release";
 
 const canvas = document.querySelector("#marble");
 const toolbox = document.querySelector("#toolbox-panel");
@@ -34,7 +35,6 @@ const photoURLToggle = document.querySelector("#photo-url-toggle");
 const photoForm = document.querySelector("#photo-url-form");
 const photoURLInput = document.querySelector("#photo-url");
 const photoStatus = document.querySelector("#photo-status");
-const photoColorCount = document.querySelector("#photo-color-count");
 const canvasTab = document.querySelector("#tab-canvas");
 const lavaButton = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
 const lavaPreview = lavaButton.querySelector("canvas");
@@ -97,7 +97,6 @@ const pending = [];
 size.value = initial.size;
 currentStrength.value = initial.intensity;
 viscosity.value = initial.viscosity;
-photoColorCount.value = initial.photoColors?.length ?? photoColorCounts[0];
 
 function updateSetupURL() {
   if (urlUpdateQueued) return;
@@ -117,7 +116,7 @@ function updateSetupURL() {
   });
 }
 
-const swatches = Array.from({ length: photoColorCounts.at(-1) }, (_, index) => {
+const swatches = Array.from({ length: PHOTO_COLOR_COUNT }, (_, index) => {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "swatch";
@@ -256,7 +255,10 @@ function flush(seconds = 0) {
   if (frame) cancelAnimationFrame(frame);
   frame = 0;
   if (!engine) return;
-  for (const stamp of pending) engine.brush(...stamp);
+  for (const [mode, ...args] of pending) {
+    if (mode === releaseStroke) engine.releaseStroke(...args);
+    else engine.brush(mode, ...args);
+  }
   if (!playing && pending.some(([mode]) => mode === 6 || mode === 7)) engine.settleBrush();
   pending.length = 0;
   if (playing && seconds) engine.advance(seconds, flowAmount);
@@ -546,7 +548,7 @@ canvas.addEventListener("pointerup", event => {
     const fade = Math.max(0, 1 - (now - stroke.lastMovement) / 110);
     const motion = stroke.releaseMotion.map(component => component * fade);
     if (Math.hypot(...motion) > 0.018) {
-      pending.push([RELEASE_STROKE, point, motion, stroke.radius]);
+      pending.push([releaseStroke, point, motion, stroke.radius, stroke.mode === tools.smudge.mode]);
       schedule();
     }
   }
@@ -639,7 +641,6 @@ function showPhotoStatus() {
   if (selectedPattern !== PHOTO_PATTERN) {
     setPhotoStatus();
   } else {
-    photoColorCount.value = photo.colors.length;
     setPhotoStatus(photo.url ? "Image URL included in the share link." : "Local photo stays on this device.");
   }
 }
@@ -666,9 +667,9 @@ async function loadPhoto(source, startup = false) {
     const pixels = await readPhoto(source, request.controller.signal);
     if (photoRequest !== request || !engine) return;
     const suppliedColors = startup && initial.photoColors;
-    const asset = photoPigments(pixels, suppliedColors?.length ?? Number(photoColorCount.value));
+    const asset = photoPigments(pixels);
     const colors = suppliedColors || asset.colors;
-    selectCanvas(PHOTO_PATTERN, { asset, colors, pixels, url: typeof source === "string" ? source : undefined }, startup);
+    selectCanvas(PHOTO_PATTERN, { asset, colors, url: typeof source === "string" ? source : undefined }, startup);
     if (startup) selectInk(initial.ink);
     photoRequest = undefined;
     showPhotoForm(false);
@@ -704,13 +705,6 @@ photoForm.addEventListener("submit", event => {
   const url = hostedImageURL(photoURLInput.value.trim());
   if (url) loadPhoto(url);
   else setPhotoStatus("Enter a direct HTTPS image URL.");
-});
-photoColorCount.addEventListener("change", () => {
-  if (selectedPattern !== PHOTO_PATTERN || !engine) return;
-  const asset = photoPigments(photo.pixels, Number(photoColorCount.value));
-  selectCanvas(PHOTO_PATTERN, { ...photo, asset, colors: asset.colors });
-  showPhotoStatus();
-  notice.textContent = `Photo restarted with a ${asset.colors.length}-color palette.`;
 });
 
 size.addEventListener("input", () => {

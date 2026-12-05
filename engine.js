@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=16";
-import { createLava, isFluidPattern, isSeedPattern, PHOTO_PATTERN } from "./lava.js?v=40";
+import { createLava, isFluidPattern, isSeedPattern, PHOTO_PATTERN } from "./lava.js?v=41";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -126,7 +126,7 @@ export function createEngine(canvas, width) {
       return texture;
     });
     try {
-      lava.reset(PHOTO_PATTERN, textures, image.layers.length ? image.colors.length : 0);
+      lava.reset(PHOTO_PATTERN, textures);
       usingLava = true;
     } finally {
       textures.forEach(texture => gl.deleteTexture(texture));
@@ -208,6 +208,7 @@ export function createEngine(canvas, width) {
     configureCurrent: (pattern, strength) => lava?.configureCurrent(pattern, strength),
     configureMomentum: enabled => lava?.configureMomentum(enabled),
     configureFill: (enabled, applyToArtwork) => lava?.configureFill(enabled, applyToArtwork),
+    releaseStroke: (point, motion, radius, smudge) => { if (usingLava) lava.releaseStroke(point, motion, radius, smudge); },
     advance: (seconds, amount) => { if (usingLava) lava.advance(seconds, amount); },
     settleBrush: () => { if (usingLava) lava.settleBrush(); },
   };

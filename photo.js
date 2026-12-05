@@ -1,3 +1,5 @@
+import { PHOTO_COLOR_COUNT } from "./setup.js?v=4";
+
 const width = 256;
 const height = 192;
 const maxBytes = 24 * 1024 * 1024;
@@ -88,15 +90,15 @@ function extractPalette(samples, count) {
   return centers;
 }
 
-export function photoPigments(data, count) {
+export function photoPigments(data) {
   const samples = [];
   for (let offset = 0; offset < data.length; offset += 16) samples.push(data.slice(offset, offset + 3));
-  const centers = extractPalette(samples, count);
+  const centers = extractPalette(samples, PHOTO_COLOR_COUNT);
   const colors = centers.map(color =>
     "#" + color.map(value => Math.round(value).toString(16).padStart(2, "0")).join(""));
   const first = new Uint8Array(data.length);
   const fifth = new Uint8Array(data.length);
-  const layers = count === 5 ? [] : Array.from({ length: Math.ceil(count / 4) }, () => new Uint8Array(data.length));
+  const layers = Array.from({ length: Math.ceil(PHOTO_COLOR_COUNT / 4) }, () => new Uint8Array(data.length));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const source = (y * width + x) * 4;
@@ -106,7 +108,7 @@ export function photoPigments(data, count) {
       const phase = ink % 5;
       if (phase === 4) fifth[destination] = 255;
       else first[destination + phase] = 255;
-      if (layers.length) layers[ink >> 2][destination + (ink % 4)] = 255;
+      layers[ink >> 2][destination + (ink % 4)] = 255;
     }
   }
   return { width, height, first, fifth, layers, colors };

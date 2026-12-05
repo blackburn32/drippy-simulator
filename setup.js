@@ -9,8 +9,8 @@ export const themes = [
 export const patterns = { rings: 3, feather: 4, ribbons: 11, lava: 10 };
 export const patternNames = { rings: "Rings", feather: "Feather", ribbons: "Ribbons", lava: "Lava Lamp" };
 const brushNames = ["drop", "smudge", "swirl", "comb"];
-const colorList = /^(?:[0-9a-f]{6}\.){4,19}[0-9a-f]{6}$/i;
-export const photoColorCounts = [5, 10, 20];
+const colorList = /^(?:[0-9a-f]{6}\.){4,9}[0-9a-f]{6}$/i;
+export const PHOTO_COLOR_COUNT = 10;
 
 export function shownPalette(colors, mono) {
   if (!mono) return colors;
@@ -42,10 +42,10 @@ export function hostedImageURL(value) {
   }
 }
 
-function decodeColors(value, counts) {
+function decodeColors(value, count) {
   if (!colorList.test(value)) return undefined;
   const colors = value.toLowerCase().split(".");
-  if (counts.includes(colors.length)) return colors.map(color => "#" + color);
+  if (colors.length === count) return colors.map(color => "#" + color);
 }
 
 function encodeColors(colors) {
@@ -59,16 +59,16 @@ export function readSetup(url, defaultPlaying = true) {
   const preset = Object.hasOwn(patterns, pattern) ? pattern : "ribbons";
   const pathTheme = /^palette-[1-5]$/.test(pathPalette) ? Number(pathPalette.at(-1)) - 1 : 0;
   const theme = numberParam(params, "palette", 1, themes.length, pathTheme + 1) - 1;
-  const colors = decodeColors(params.get("colors"), [5]) ?? themes[theme].slice(0, 5);
+  const colors = decodeColors(params.get("colors"), 5) ?? themes[theme].slice(0, 5);
   const image = hostedImageURL(params.get("image"));
-  const photoColors = image && decodeColors(params.get("photoColors"), photoColorCounts);
+  const photoColors = image && decodeColors(params.get("photoColors"), PHOTO_COLOR_COUNT);
   const mono = numberParam(params, "mono", 0, 2, pathPalette === "bw" ? 1 : pathPalette === "bw-inverted" ? 2 : 0);
   const tool = params.get("brush");
   return {
     pattern: patterns[preset], theme, colors: [...colors, themes[theme][5]], mono,
     image, photoColors,
     brush: brushNames.includes(tool) ? tool : "swirl",
-    ink: numberParam(params, "ink", 1, photoColors?.length ?? 5, 1) - 1,
+    ink: numberParam(params, "ink", 1, image ? PHOTO_COLOR_COUNT : 5, 1) - 1,
     size: numberParam(params, "size", 5, 100, 38),
     viscosity: numberParam(params, "viscosity", 0, 100, 45),
     current: numberParam(params, "current", 0, 4, preset === "lava" ? 2 : 0),

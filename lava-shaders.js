@@ -1,5 +1,6 @@
 import { marbleFields } from "./marbling.js?v=10";
 import { brushMap } from "./brush-map.js?v=15";
+import { PHOTO_COLOR_COUNT } from "./setup.js?v=4";
 
 const header = `#version 300 es
 precision highp float;
@@ -865,15 +866,20 @@ export const releaseShader = `${header}
 out vec4 velocity;
 uniform vec2 point, motion;
 uniform float radius;
+uniform bool smudge;
 
-float stream(vec2 position, vec2 axis, float width, float reach) {
-  vec2 scale = vec2(4.0 / 3.0, 1.0);
-  vec2 offset = (position - point) * scale - axis * (0.24 * reach);
-  float along = dot(offset, axis) / reach;
-  float across = dot(offset, vec2(-axis.y, axis.x)) / width;
-  float taper = max(0.0, 1.0 - along * along - across * across);
+const vec2 scale = vec2(4.0 / 3.0, 1.0);
+
+vec2 jetCoordinates(vec2 position, vec2 axis, vec2 extent, float lead) {
+  vec2 offset = (position - point) * scale - axis * lead;
+  return vec2(dot(offset, axis), dot(offset, vec2(-axis.y, axis.x))) / extent;
+}
+
+float stream(vec2 position, vec2 axis, vec2 extent, float lead) {
+  vec2 jet = jetCoordinates(position, axis, extent, lead);
+  float taper = max(0.0, 1.0 - dot(jet, jet));
   vec2 wall = min(position, 1.0 - position) * scale;
-  return across * width * taper * taper * smoothstep(0.0, width, min(wall.x, wall.y));
+  return jet.y * extent.y * taper * taper * smoothstep(0.0, extent.y, min(wall.x, wall.y));
 }
 
 void main() {
@@ -881,34 +887,37 @@ void main() {
   float speed = length(motion);
   vec2 axis = motion / speed;
   float grip = paintGrip();
-  float width = radius * mix(0.74, 0.48, grip);
-  float reach = radius * mix(1.20, 0.73, grip);
+  // Water-like smudges keep moving ahead as a broad jet. Thick paint
+  // and the comb keep a shorter wake near the end of the stroke.
+  float fluidity = smudge ? pow(1.0 - viscosity, 1.45) : 0.0;
+  vec2 extent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip)
+                          + fluidity * vec2(1.55, 0.48));
+  float lead = (0.24 + 0.13 * fluidity) * extent.x;
   vec2 h = pixel();
   vec2 corner = uv + 0.5 * h;
-  float here = stream(corner, axis, width, reach);
-  vec2 jet = vec2(here - stream(corner - h * north, axis, width, reach),
-                  stream(corner - h * east, axis, width, reach) - here) / h.y;
-  vec2 offset = (uv - point) * vec2(4.0 / 3.0, 1.0) - axis * (0.24 * reach);
-  vec2 elliptical = vec2(dot(offset, axis) / reach, dot(offset, vec2(-axis.y, axis.x)) / width);
-  float weight = 1.0 - smoothstep(0.56, 1.10, length(elliptical));
+  float here = stream(corner, axis, extent, lead);
+  vec2 jet = vec2(here - stream(corner - h * north, axis, extent, lead),
+                  stream(corner - h * east, axis, extent, lead) - here) / h.y;
+  float weight = 1.0 - smoothstep(0.56, 1.10, length(jetCoordinates(uv, axis, extent, lead)));
   if (weight <= 0.0) return;
   if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
-  float power = smoothstep(0.018, 0.48, speed);
-  velocity.xy = clamp(velocity.xy + jet * power * mix(0.40, 0.23, grip), vec2(-0.44), vec2(0.44));
-  velocity.w = max(velocity.w, weight * mix(0.93, 0.66, grip) * mix(0.60, 1.0, power));
+  float power = smoothstep(0.018, mix(0.48, 0.23, fluidity), speed);
+  float impulse = mix(0.40, 0.23, grip) + 0.76 * fluidity;
+  velocity.xy = clamp(velocity.xy + jet * power * impulse, vec2(-0.44), vec2(0.44));
+  velocity.w = max(velocity.w, weight * (mix(0.93, 0.66, grip) + 0.07 * fluidity) * mix(0.60, 1.0, power));
 }`;
 
 export const photoDisplayShader = `${header}
-uniform vec3 palette[20];
-uniform int inkCount;
+const int inkCount = ${PHOTO_COLOR_COUNT};
+uniform vec3 palette[inkCount];
 out vec4 color;
 void main() {
-  vec4 groups[5] = vec4[5](texture(a, uv), texture(b, uv), texture(c, uv), texture(d, uv), texture(e, uv));
-  float amounts[20];
+  vec4 groups[3] = vec4[3](texture(a, uv), texture(b, uv), texture(c, uv));
+  float amounts[inkCount];
   vec2 leaders = vec2(0.0);
   ivec2 leadingInks = ivec2(-1);
-  for (int ink = 0; ink < 20; ink++) {
-    float amount = ink < inkCount ? groups[ink / 4][ink % 4] + float(ink) * 0.00007 : 0.0;
+  for (int ink = 0; ink < inkCount; ink++) {
+    float amount = groups[ink / 4][ink % 4] + float(ink) * 0.00007;
     amounts[ink] = amount;
     if (amount > leaders.x) {
       leaders = vec2(amount, leaders.x);
@@ -920,7 +929,7 @@ void main() {
   }
   vec3 material = vec3(0.0);
   float coverage = 0.0;
-  for (int ink = 0; ink < 20; ink++) {
+  for (int ink = 0; ink < inkCount; ink++) {
     float margin = amounts[ink] - 0.5 * (leaders.x + leaders.y);
     float edge = max(0.00015, 0.8 * fwidth(margin));
     float weight = smoothstep(-edge, edge, margin);

@@ -2,12 +2,11 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, photoDisplayShader, photoSeedShader, projectShader, refineShader, releaseShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=38";
+} from "./lava-shaders.js?v=39";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
 export const PHOTO_PATTERN = 13;
-export const RELEASE_STROKE = 9;
 export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
 export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN
   || pattern === RIBBONS_PATTERN || pattern === PHOTO_PATTERN;
@@ -59,12 +58,12 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     "toolFlow", "separation", "viscosity", "smudgeStep", "addWake",
   ];
   const brushProgram = compileProgram(brushShader(), brushUniforms);
-  const release = compileProgram(releaseShader, ["a", "point", "motion", "radius", "currentFlow", "viscosity"]);
+  const release = compileProgram(releaseShader, ["a", "point", "motion", "radius", "smudge", "currentFlow", "viscosity"]);
   const display = compileProgram(waxDisplayShader, ["a", "b", "palette[0]", "ribbons", "separation", "fullCanvas"]);
   const seedPhoto = compileProgram(photoSeedShader, ["a", "gridStep"]);
   const transportPhoto = compileProgram(transportShader(true), transportUniforms);
   const brushPhoto = compileProgram(brushShader(true), brushUniforms);
-  const displayPhoto = compileProgram(photoDisplayShader, [...textureNames.slice(0, 5), "palette[0]", "inkCount"]);
+  const displayPhoto = compileProgram(photoDisplayShader, ["a", "b", "c", "palette[0]"]);
 
   let current = state();
   let next = state();
@@ -92,7 +91,6 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const photoSpare = [];
   let photoInk = [];
   let photoScratch = [];
-  let inkCount = 0;
   let accumulator = 0;
   let remainingSteps = 0;
   let wakeDuration = carrySteps;
@@ -241,11 +239,10 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     return Array.from({ length: count }, () => photoSpare.pop() ?? field());
   }
 
-  function reset(pattern, sourceTextures, photoCount = 0) {
+  function reset(pattern, sourceTextures) {
     ribbons = pattern === RIBBONS_PATTERN || pattern === PHOTO_PATTERN || isSeedPattern(pattern);
     photoSpare.push(...photoInk, ...photoScratch);
-    inkCount = photoCount;
-    photoInk = photoFields(Math.ceil(inkCount / 4));
+    photoInk = photoFields(pattern === PHOTO_PATTERN ? sourceTextures.length - 2 : 0);
     photoScratch = photoFields(photoInk.length);
     const seedGrid = u => gl.uniform2f(u.gridStep, 1 / width, 1 / height);
     if (sourceTextures) {
@@ -296,7 +293,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     }
     run(project, projected.frame, [provisionalVelocity, pressureFront]);
     run(transport, next.ink, [inkA, inkB, projected]);
-    if (inkCount) {
+    if (photoInk.length) {
       photoInk.forEach((layer, index) => run(transportPhoto, photoScratch[index].frame, [layer, inkB, projected]));
       [photoInk, photoScratch] = [photoScratch, photoInk];
     }
@@ -328,19 +325,20 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     }
   }
 
+  function releaseStroke(point, motion, radius, smudge) {
+    if (!carryMomentum) return;
+    startCarry();
+    const velocity = current.fields[2];
+    run(release, provisionalVelocity.frame, [velocity], u => {
+      gl.uniform2fv(u.point, point);
+      gl.uniform2fv(u.motion, motion);
+      gl.uniform1f(u.radius, radius);
+      gl.uniform1i(u.smudge, Number(smudge));
+    });
+    copyField(provisionalVelocity, velocity);
+  }
+
   function brush(mode, point, motion, radius, strength, ink) {
-    if (mode === RELEASE_STROKE) {
-      if (!carryMomentum) return;
-      startCarry();
-      const velocity = current.fields[2];
-      run(release, provisionalVelocity.frame, [velocity], u => {
-        gl.uniform2fv(u.point, point);
-        gl.uniform2fv(u.motion, motion);
-        gl.uniform1f(u.radius, radius);
-      });
-      copyField(provisionalVelocity, velocity);
-      return;
-    }
     if (mode !== 8 || motion[0] !== 0 || motion[1] !== 0) {
       if (carryMomentum) startCarry();
       else remainingSteps = localSteps + Math.round(85 * toolFlow);
@@ -360,7 +358,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
         gl.uniform1i(u.addWake, Number(pass === passes - 1));
       };
       run(brushProgram, next.all, current.fields, u => stamp(u, ink % 5));
-      if (inkCount) {
+      if (photoInk.length) {
         const [, film, velocity] = current.fields;
         photoInk.forEach((layer, index) => run(brushPhoto, photoScratch[index].frame,
           [layer, film, velocity], u => stamp(u, ink - 4 * index)));
@@ -376,7 +374,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     current.fields.forEach((source, i) => copyField(source, saved.fields[i]));
     const savedPhoto = photoFields(photoInk.length);
     photoInk.forEach((source, index) => copyField(source, savedPhoto[index]));
-    return { state: saved, photoInk: savedPhoto, inkCount, ribbons, remainingSteps, carryRunning, wakeDuration, fullCanvas };
+    return { state: saved, photoInk: savedPhoto, ribbons, remainingSteps, carryRunning, wakeDuration, fullCanvas };
   }
 
   function restore(saved) {
@@ -385,7 +383,6 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     photoSpare.push(...photoInk, ...photoScratch);
     photoInk = saved.photoInk;
     photoScratch = photoFields(photoInk.length);
-    inkCount = saved.inkCount;
     ribbons = saved.ribbons;
     fullCanvas = saved.fullCanvas;
     clearPressure();
@@ -402,7 +399,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   return {
-    reset, advance, brush, snapshot, restore, configure, configureCurrent, configureMomentum, configureFill,
+    reset, advance, brush, releaseStroke, snapshot, restore, configure, configureCurrent, configureMomentum, configureFill,
     get moving() { return remainingSteps > 0 || currentFlow[1] !== 0; },
     settleBrush: () => { for (let i = 0; i < 4; i++) step(); },
     recycle: saved => {
@@ -410,15 +407,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
       photoSpare.push(...saved.photoInk);
     },
     render: colors => {
-      if (!inkCount) {
+      if (!photoInk.length) {
         run(display, null, current.fields.slice(0, 2), u => gl.uniform3fv(u["palette[0]"], colors));
         return;
       }
-      const sources = Array.from({ length: 5 }, (_, index) => photoInk[index] ?? photoInk[0]);
-      run(displayPhoto, null, sources, u => {
-        gl.uniform3fv(u["palette[0]"], colors);
-        gl.uniform1i(u.inkCount, inkCount);
-      });
+      run(displayPhoto, null, photoInk, u => gl.uniform3fv(u["palette[0]"], colors));
     },
   };
 }
