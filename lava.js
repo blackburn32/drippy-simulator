@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=34";
+} from "./lava-shaders.js?v=35";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -32,7 +32,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
   const fill = compileProgram(fillShader, ["a", "b", "c"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
-  const carry = compileProgram(carryShader, ["a"]);
+  const carry = compileProgram(carryShader, ["a", "viscosity"]);
   const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c", "currentFlow"]);
   const forces = compileProgram(momentumShader, [
     "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope", "toolFlow", "viscosity",
@@ -80,6 +80,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const spare = [];
   let accumulator = 0;
   let remainingSteps = 0;
+  let carryDuration = carrySteps;
   let waxAdded = false;
   let refineNext = false;
   let ribbons = false;
@@ -113,11 +114,18 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (carryMomentum === enabled) return;
     carryMomentum = enabled;
     if (enabled && remainingSteps > 0) {
-      carryRunning = true;
-      remainingSteps = carrySteps;
+      startCarry();
     } else if (!enabled && carryRunning) {
       stopStrokeMotion();
     }
+  }
+
+  function startCarry() {
+    const paint = Math.max(0, (viscosityAmount - 0.45) / 0.55);
+    const grip = paint * paint * (3 - 2 * paint);
+    carryDuration = Math.round(carrySteps * (1 - 0.71 * grip));
+    remainingSteps = carryDuration;
+    carryRunning = true;
   }
 
   function configureFill(enabled, applyToArtwork) {
@@ -180,7 +188,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
     if (program.uniforms.carryEnvelope) {
-      const t = remainingSteps / carrySteps;
+      const t = Math.min(1, remainingSteps / carryDuration);
       gl.uniform1f(program.uniforms.carryEnvelope, t * t * (3 - 2 * t));
     }
     if (program.uniforms.fullCanvas) gl.uniform1i(program.uniforms.fullCanvas, Number(fullCanvas));
@@ -290,10 +298,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function brush(mode, point, motion, radius, strength, ink) {
-    const movingComb = mode === 8 && toolFlow > 0 && (motion[0] !== 0 || motion[1] !== 0);
-    if (movingComb || mode !== 8) {
-      carryRunning = carryMomentum;
-      remainingSteps = carryMomentum ? carrySteps : localSteps + Math.round(85 * toolFlow);
+    if (mode !== 8 || motion[0] !== 0 || motion[1] !== 0) {
+      if (carryMomentum) startCarry();
+      else remainingSteps = localSteps + Math.round(85 * toolFlow);
     }
     run(brushProgram, next.all, current.fields, u => {
       gl.uniform2fv(u.point, point);
@@ -310,7 +317,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   function snapshot() {
     const saved = spare.pop() ?? state();
     current.fields.forEach((source, i) => copyField(source, saved.fields[i]));
-    return { state: saved, ribbons, remainingSteps, carryRunning, fullCanvas };
+    return { state: saved, ribbons, remainingSteps, carryRunning, carryDuration, fullCanvas };
   }
 
   function restore(saved) {
@@ -323,7 +330,9 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     else waxAdded = false;
     refineNext = false;
     carryRunning = carryMomentum && saved.remainingSteps > 0;
-    remainingSteps = carryRunning && !saved.carryRunning ? carrySteps : saved.remainingSteps;
+    remainingSteps = saved.remainingSteps;
+    carryDuration = saved.carryDuration;
+    if (carryRunning && !saved.carryRunning) startCarry();
     if (saved.carryRunning && !carryMomentum) stopStrokeMotion();
   }
 

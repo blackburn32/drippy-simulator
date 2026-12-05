@@ -35,6 +35,9 @@ float activeFace(sampler2D velocity, vec2 position, vec2 delta) {
 float strokeFade() {
   return carryMomentum && currentFlow.y == 0.0 ? carryEnvelope : 1.0;
 }
+float paintGrip() {
+  return smoothstep(0.45, 1.0, viscosity);
+}
 `;
 
 // Catmull–Rom reconstruction combines the two center weights in one
@@ -224,7 +227,7 @@ float incoming(vec2 offset) {
       + vec2(sampleAt(a, offset - east).x, sampleAt(a, offset - north).y));
   float forward = max(0.0, dot(velocity, -offset));
   float reach = smoothstep(0.003, 0.075, forward + 0.58 * length(velocity));
-  return 0.963 * neighbor.w * reach;
+  return mix(0.963, 0.47, paintGrip()) * neighbor.w * reach;
 }
 
 void main() {
@@ -319,7 +322,8 @@ vec2 preserveVortices() {
 void main() {
   vec4 previous = cellAt(a);
   float coast = strokeFade();
-  float decay = carryMomentum ? 0.999 : mix(0.975, 0.984, toolFlow);
+  float wakeGrip = currentFlow.y == 0.0 ? paintGrip() : 0.0;
+  float decay = carryMomentum ? mix(0.999, 0.987, wakeGrip) : mix(0.975, 0.984, toolFlow);
   float age = previous.w > 0.035 ? previous.w * decay : 0.0;
   if (activation(age) <= 0.0) {
     momentum = vec4(0, 0, previous.z, 0);
@@ -367,9 +371,9 @@ void main() {
        + 0.012 * verticalWax * (faceHeat - 0.48));
 
   if (carryMomentum) {
-    v += preserveVortices() * carryEnvelope * (1.0 - 0.85 * combed);
+    v += preserveVortices() * carryEnvelope * (1.0 - 0.85 * combed) * mix(1.0, 0.28, wakeGrip);
   }
-  v *= carryMomentum ? 0.9988 : (ribbons ? 0.996 : 0.989);
+  v *= carryMomentum ? mix(0.9988, 0.985, wakeGrip) : (ribbons ? 0.996 : 0.989);
   if (currentFlow.y != 0.0) v = mix(v, drivenCurrent(), 0.18);
   v = clamp(v, vec2(-0.39), vec2(0.39));
   v.x *= boundary(uv + east * pixel(), east) * activation(min(age, decay * sampleAt(a, east).w));
@@ -703,7 +707,7 @@ void main() {
   float reach = radius * mix(1.16, 1.65, wake);
   if (r >= reach) return;
   float history = velocity.w;
-  float paintStretch = smoothstep(0.45, 1.0, viscosity);
+  float grip = paintGrip();
   if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
@@ -721,24 +725,26 @@ void main() {
     float edge = (1.0 - smoothstep(0.52, 0.99, abs(along)))
                * (1.0 - smoothstep(0.52, 0.99, abs(across)))
                * (1.0 - smoothstep(0.83, 1.0, r / radius));
-    vec2 shift = motion * strength * (mix(4.2 + 1.5 * paintStretch, 2.1, wake) * tooth * edge);
+    vec2 shift = motion * strength * (mix(4.2 + 1.5 * grip, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
       pullPigments(uv - shift / scale);
       resolveCombPigments();
       pigmentB.g = mix(min(pigmentB.g, -0.98 * edge), max(0.0, pigmentB.g), wake);
       velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
+      velocity.xy += shift * (2.8 * grip);
     }
   } else if (weight > 0.0 && tool != 8) {
     float stretch = tool == 6 ? 1.65 : 1.28;
-    vec2 source = brushSource(tool, offset, motion, radius, strength * mix(1.0, stretch, paintStretch), weight);
+    float gripFalloff = mix(1.0, weight, 0.65 * grip);
+    vec2 source = brushSource(tool, offset, motion, radius, strength * mix(1.0, stretch, grip) * gripFalloff, weight);
     vec2 displaced = point + source / scale;
     pullPigments(displaced);
     pigmentB.g = texture(b, displaced).g;
     pigmentB.g = mix(pigmentB.g, max(0.0, pigmentB.g), min(1.0, 4.0 * weight));
     velocity = texture(c, displaced);
     if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
-    // The map moves the material immediately and leaves momentum behind.
-    velocity.xy += (offset - source) * mix(23.0, 32.0, wake);
+    // Pull the pigment immediately while imparting only a small wake in thick paint.
+    velocity.xy += (offset - source) * mix(mix(23.0, 32.0, wake), 3.5, grip);
   }
   if (wake > 0.0) {
     // The teeth shape the stroke, while this broader impulse stirs the surrounding liquid.
@@ -748,8 +754,8 @@ void main() {
     if (tool == 7) impulse = 4.0 * vec2(offset.y, -offset.x);
     velocity.xy += impulse * (strength * wake * falloff);
   }
-  float contact = 1.0 - smoothstep(0.70 * radius, reach, r);
-  float activationWeight = tool == 8 ? wake : float(stirring);
+  float contact = 1.0 - smoothstep(mix(0.70, 0.42, grip) * radius, mix(reach, 0.94 * radius, grip), r);
+  float activationWeight = tool == 8 ? max(wake, float(stirring) * grip * 0.55) : mix(1.0, 0.64, grip);
   velocity.w = max(history, contact * activationWeight);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
 }`;
