@@ -8,6 +8,7 @@ uniform sampler2D a, b, c, d, e, f, g;
 uniform bool ribbons;
 uniform vec4 liquid;
 uniform float separation;
+uniform float viscosity;
 uniform vec2 currentFlow;
 uniform bool carryMomentum;
 uniform float carryEnvelope;
@@ -251,26 +252,29 @@ void main() {
 
 export const momentumShader = `${header}
 out vec4 momentum;
-uniform float toolFlow, viscosity;
+uniform float toolFlow;
+
+float paintResponse() {
+  return (viscosity - 0.45) / (viscosity < 0.45 ? 0.45 : 0.55);
+}
 
 float currentStream(vec2 position) {
   vec2 p = position - 0.5;
   vec2 wall = sin(3.14159265 * position);
   wall *= wall;
-  // Keep the current's center speed and closed walls. Widen the core as
-  // viscosity rises so nearby parts of the liquid move at similar speeds.
-  float response = (viscosity - 0.45) / (viscosity < 0.45 ? 0.45 : 0.55);
-  vec2 profile = wall + 0.90 * response * wall * (1.0 - wall);
+  // A narrower fast core pulls a strand through the slower liquid beside it.
+  float response = paintResponse();
+  vec2 profile = wall - 0.95 * response * wall * (1.0 - wall);
   int pattern = int(currentFlow.x);
   if (pattern == 1) return 0.32 * p.y * wall.x * profile.y;
   if (pattern == 2) return -0.42 * p.x * profile.x * wall.y;
   if (pattern == 4) return 0.35 * p.x * profile.x * wall.y;
   if (pattern != 3) return 0.0;
 
-  // Extend the nearly solid rotation of the vortex without flattening its center.
+  // Let the center wind a strand faster than the surrounding liquid.
   float envelope = wall.x * wall.y;
   float rim = 1.0 - envelope;
-  return -0.105 * envelope * (1.0 - 0.90 * response * rim * rim);
+  return -0.105 * envelope * (1.0 + 0.90 * response * rim * rim);
 }
 
 vec2 drivenCurrent() {
@@ -280,7 +284,8 @@ vec2 drivenCurrent() {
   float stream = currentStream(corner);
   vec2 target = vec2(stream - currentStream(corner - h * north),
                      currentStream(corner - h * east) - stream) / h.y;
-  return clamp(currentFlow.y * target, vec2(-0.34), vec2(0.34));
+  float pull = 1.0 + 0.34 * paintResponse();
+  return clamp(pull * currentFlow.y * target, vec2(-0.34), vec2(0.34));
 }
 
 float curvature(vec2 cell) {
@@ -330,16 +335,18 @@ void main() {
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
   float combed = clamp(-cellAt(e).g, 0.0, 1.0);
   v += mix(mix(0.105, liquid.x, f.x), 0.225, combed) * laplacian.xy;
-  // Viscous momentum also couples across several cells so a moving patch
-  // holds together across brush-generated wakes as well as driven currents.
+  // Couple nearby velocities while retaining the shear that draws strands.
   vec2 reach = vec2(textureSize(a, 0)) / 48.0;
   vec2 spread = 0.25 * (sampleAt(a, east * reach.x).xy + sampleAt(a, -east * reach.x).xy
                       + sampleAt(a, north * reach.y).xy + sampleAt(a, -north * reach.y).xy);
-  v = mix(v, spread, 0.19 * viscosity * viscosity * (1.0 - 0.75 * combed));
+  v = mix(v, spread, 0.065 * viscosity * viscosity * (1.0 - 0.75 * combed));
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));
-  float tension = liquid.z * coast * (1.0 - 0.96 * combed);
+  // Water-like liquid retracts quickly. Thick paint retains the shape it is pulled into.
+  float retraction = mix(0.08, 3.4, pow(1.0 - viscosity, 2.1));
+  float filmProtection = 0.96 * smoothstep(0.0, 0.55, viscosity) * combed;
+  float tension = liquid.z * coast * retraction * (1.0 - filmProtection);
   v += tension * faceCurvature * (f.yz - f.x);
   if (separation > 0.0) {
     v += clamp(colorCapillaryForce(), vec2(-0.16), vec2(0.16)) * (0.64 * tension * separation);
@@ -438,10 +445,10 @@ Ink flux(vec2 cell, vec2 axis) {
   // Sharper reconstruction and separate diffusion keep color boundaries inside the liquid.
   vec4 slopeA = minmod(backA, aheadA);
   float slopeB = minmod(backB, aheadB);
-  if (ribbons) {
-    slopeA = minmod(2.0 * slopeA, 0.5 * (backA + aheadA));
-    slopeB = minmod(2.0 * slopeB, 0.5 * (backB + aheadB));
-  }
+  float strand = smoothstep(0.35, 0.85, viscosity);
+  float limiter = mix(1.0, 2.0, ribbons ? 1.0 : strand);
+  slopeA = minmod(limiter * slopeA, 0.5 * (backA + aheadA));
+  slopeB = minmod(limiter * slopeB, 0.5 * (backB + aheadB));
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
   float combed = clamp(-min(sampleAt(b, cell).g, sampleAt(b, cell + axis).g), 0.0, 1.0);
   float diffusion = influence * (1.0 - 0.95 * combed);
@@ -696,6 +703,7 @@ void main() {
   float reach = radius * mix(1.16, 1.65, wake);
   if (r >= reach) return;
   float history = velocity.w;
+  float paintStretch = smoothstep(0.45, 1.0, viscosity);
   if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
@@ -713,7 +721,7 @@ void main() {
     float edge = (1.0 - smoothstep(0.52, 0.99, abs(along)))
                * (1.0 - smoothstep(0.52, 0.99, abs(across)))
                * (1.0 - smoothstep(0.83, 1.0, r / radius));
-    vec2 shift = motion * strength * (mix(4.2, 2.1, wake) * tooth * edge);
+    vec2 shift = motion * strength * (mix(4.2 + 1.5 * paintStretch, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
       pullPigments(uv - shift / scale);
       resolveCombPigments();
@@ -721,7 +729,8 @@ void main() {
       velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
     }
   } else if (weight > 0.0 && tool != 8) {
-    vec2 source = brushSource(tool, offset, motion, radius, strength, weight);
+    float stretch = tool == 6 ? 1.65 : 1.28;
+    vec2 source = brushSource(tool, offset, motion, radius, strength * mix(1.0, stretch, paintStretch), weight);
     vec2 displaced = point + source / scale;
     pullPigments(displaced);
     pigmentB.g = texture(b, displaced).g;
