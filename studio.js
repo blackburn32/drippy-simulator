@@ -1,8 +1,8 @@
-import { createEngine } from "./engine.js?v=39";
+import { createEngine } from "./engine.js?v=40";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=39";
-import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL } from "./setup.js?v=2";
-import { preparePhoto } from "./photo.js?v=1";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN, RELEASE_STROKE } from "./lava.js?v=40";
+import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL, photoColorCounts } from "./setup.js?v=3";
+import { photoPigments, readPhoto } from "./photo.js?v=2";
 
 const tools = {
   drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
@@ -34,6 +34,7 @@ const photoURLToggle = document.querySelector("#photo-url-toggle");
 const photoForm = document.querySelector("#photo-url-form");
 const photoURLInput = document.querySelector("#photo-url");
 const photoStatus = document.querySelector("#photo-status");
+const photoColorCount = document.querySelector("#photo-color-count");
 const canvasTab = document.querySelector("#tab-canvas");
 const lavaButton = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
 const lavaPreview = lavaButton.querySelector("canvas");
@@ -96,6 +97,7 @@ const pending = [];
 size.value = initial.size;
 currentStrength.value = initial.intensity;
 viscosity.value = initial.viscosity;
+photoColorCount.value = initial.photoColors?.length ?? photoColorCounts[0];
 
 function updateSetupURL() {
   if (urlUpdateQueued) return;
@@ -115,7 +117,7 @@ function updateSetupURL() {
   });
 }
 
-const swatches = colors.slice(0, 5).map((_, index) => {
+const swatches = Array.from({ length: photoColorCounts.at(-1) }, (_, index) => {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "swatch";
@@ -133,6 +135,7 @@ function selectInk(index) {
 
 function updatePalette() {
   colors = shownPalette(editablePalette(), monochrome ? (inverted ? 2 : 1) : 0);
+  const count = selectedPattern === PHOTO_PATTERN ? colors.length : 5;
   monochromeButton.setAttribute("aria-pressed", monochrome);
   inkInput.disabled = monochrome;
   const shuffleLabel = monochrome ? "Invert black and white" : "Shuffle palette";
@@ -140,11 +143,13 @@ function updatePalette() {
   shuffleButton.setAttribute("aria-label", shuffleLabel);
   shuffleButton.querySelector("use").setAttribute("href", monochrome ? "#icon-reverse" : "#icon-shuffle");
   swatches.forEach((swatch, index) => {
+    swatch.hidden = index >= count;
+    if (swatch.hidden) return;
     const color = colors[index];
     swatch.style.setProperty("--ink", color);
     swatch.setAttribute("aria-label", `Ink ${index + 1}, ${color}`);
   });
-  selectInk(selectedInk);
+  selectInk(Math.min(selectedInk, count - 1));
   pigmentColors = linearPalette(colors);
   presetPigmentColors = selectedPattern === PHOTO_PATTERN
     ? linearPalette(shownPalette(normalColors, monochrome ? (inverted ? 2 : 1) : 0)) : pigmentColors;
@@ -480,6 +485,9 @@ function continueStroke(point, now) {
   const dy = point[1] - from[1];
   const distance = Math.hypot(dx, dy);
   if (distance === 0) return;
+  const elapsed = Math.max(8, Math.min(55, now - stroke.lastMovement));
+  stroke.lastMovement = now;
+  stroke.releaseMotion = [1000 * dx / elapsed, 1000 * dy / elapsed];
   // Consume every frame's movement, subdividing fast segments without waiting
   // for a slow pointer to cross a brush-sized spacing threshold.
   const spacing = Math.min(0.006, stroke.radius * 0.13);
@@ -510,7 +518,7 @@ canvas.addEventListener("pointerdown", event => {
   const point = canvasPoint(event);
   activeStroke = {
     ...settings(), last: point, point, pointer: event.pointerId, saved: false,
-    lastPulse: performance.now(), holdTime: 0,
+    lastPulse: performance.now(), lastMovement: performance.now(), holdTime: 0,
   };
   canvas.setPointerCapture(event.pointerId);
   if (event.pointerType !== "touch") positionCursor(point);
@@ -530,9 +538,18 @@ canvas.addEventListener("pointermove", event => {
 canvas.addEventListener("pointerup", event => {
   if (activeStroke?.pointer !== event.pointerId) return;
   const point = canvasPoint(event);
-  continueStroke(point, performance.now());
+  const now = performance.now();
+  continueStroke(point, now);
   const stroke = activeStroke;
   finishStroke();
+  if (playing && usesFluid() && (stroke.mode === 6 || stroke.mode === 8) && stroke.saved && stroke.releaseMotion) {
+    const fade = Math.max(0, 1 - (now - stroke.lastMovement) / 110);
+    const motion = stroke.releaseMotion.map(component => component * fade);
+    if (Math.hypot(...motion) > 0.018) {
+      pending.push([RELEASE_STROKE, point, motion, stroke.radius]);
+      schedule();
+    }
+  }
   if (playing && !usesFluid() && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
     settling = { stroke, direction: stroke.direction, remaining: 12 };
     schedule();
@@ -622,6 +639,7 @@ function showPhotoStatus() {
   if (selectedPattern !== PHOTO_PATTERN) {
     setPhotoStatus();
   } else {
+    photoColorCount.value = photo.colors.length;
     setPhotoStatus(photo.url ? "Image URL included in the share link." : "Local photo stays on this device.");
   }
 }
@@ -645,15 +663,17 @@ async function loadPhoto(source, startup = false) {
   photoRequest = request;
   setPhotoStatus("Loading photo…");
   try {
-    const asset = await preparePhoto(source, request.controller.signal);
+    const pixels = await readPhoto(source, request.controller.signal);
     if (photoRequest !== request || !engine) return;
     const suppliedColors = startup && initial.photoColors;
-    const colors = suppliedColors ? [...suppliedColors, suppliedColors[0]] : [...asset.colors];
-    selectCanvas(PHOTO_PATTERN, { asset, colors, url: typeof source === "string" ? source : undefined }, startup);
+    const asset = photoPigments(pixels, suppliedColors?.length ?? Number(photoColorCount.value));
+    const colors = suppliedColors || asset.colors;
+    selectCanvas(PHOTO_PATTERN, { asset, colors, pixels, url: typeof source === "string" ? source : undefined }, startup);
+    if (startup) selectInk(initial.ink);
     photoRequest = undefined;
     showPhotoForm(false);
     showPhotoStatus();
-    notice.textContent = "Photo loaded as five liquid colors.";
+    notice.textContent = `Photo loaded with a ${colors.length}-color palette.`;
   } catch (cause) {
     if (photoRequest !== request) return;
     photoRequest = undefined;
@@ -684,6 +704,13 @@ photoForm.addEventListener("submit", event => {
   const url = hostedImageURL(photoURLInput.value.trim());
   if (url) loadPhoto(url);
   else setPhotoStatus("Enter a direct HTTPS image URL.");
+});
+photoColorCount.addEventListener("change", () => {
+  if (selectedPattern !== PHOTO_PATTERN || !engine) return;
+  const asset = photoPigments(photo.pixels, Number(photoColorCount.value));
+  selectCanvas(PHOTO_PATTERN, { ...photo, asset, colors: asset.colors });
+  showPhotoStatus();
+  notice.textContent = `Photo restarted with a ${asset.colors.length}-color palette.`;
 });
 
 size.addEventListener("input", () => {
@@ -748,7 +775,13 @@ resetLiquid.addEventListener("click", () => {
 });
 
 inkInput.addEventListener("input", () => {
-  editablePalette()[selectedInk] = inkInput.value;
+  if (selectedPattern === PHOTO_PATTERN) {
+    const colors = [...photo.colors];
+    colors[selectedInk] = inkInput.value;
+    photo = { ...photo, colors };
+  } else {
+    normalColors[selectedInk] = inkInput.value;
+  }
   updatePalette();
 });
 monochromeButton.addEventListener("click", () => {
@@ -759,9 +792,8 @@ shuffleButton.addEventListener("click", () => {
   if (monochrome) {
     inverted = !inverted;
   } else if (selectedPattern === PHOTO_PATTERN) {
-    const inks = photo.colors.slice(0, 5);
-    inks.push(inks.shift());
-    photo.colors = [...inks, inks[0]];
+    const [first, ...inks] = photo.colors;
+    photo = { ...photo, colors: [...inks, first] };
   } else {
     theme = (theme + 1) % themes.length;
     normalColors = [...themes[theme]];

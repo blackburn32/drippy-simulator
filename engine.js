@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=16";
-import { createLava, isFluidPattern, isSeedPattern, PHOTO_PATTERN } from "./lava.js?v=39";
+import { createLava, isFluidPattern, isSeedPattern, PHOTO_PATTERN } from "./lava.js?v=40";
 
 export function createEngine(canvas, width) {
   canvas.width = width;
@@ -115,7 +115,7 @@ export function createEngine(canvas, width) {
   }
 
   function importPhoto(image) {
-    const textures = [image.first, image.fifth].map(data => {
+    const textures = [image.first, image.fifth, ...image.layers].map(data => {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
@@ -126,7 +126,7 @@ export function createEngine(canvas, width) {
       return texture;
     });
     try {
-      lava.reset(PHOTO_PATTERN, textures);
+      lava.reset(PHOTO_PATTERN, textures, image.layers.length ? image.colors.length : 0);
       usingLava = true;
     } finally {
       textures.forEach(texture => gl.deleteTexture(texture));

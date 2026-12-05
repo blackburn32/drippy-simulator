@@ -60,9 +60,9 @@ function makeBucket(pixels) {
   return { pixels, channel, score: spans[channel] * Math.sqrt(pixels.length) };
 }
 
-function extractPalette(samples) {
+function extractPalette(samples, count) {
   const buckets = [makeBucket(samples)];
-  while (buckets.length < 5) {
+  while (buckets.length < count) {
     buckets.sort((first, second) => second.score - first.score);
     const { pixels, channel } = buckets.shift();
     pixels.sort((first, second) => first[channel] - second[channel]);
@@ -88,7 +88,31 @@ function extractPalette(samples) {
   return centers;
 }
 
-export async function preparePhoto(source, signal) {
+export function photoPigments(data, count) {
+  const samples = [];
+  for (let offset = 0; offset < data.length; offset += 16) samples.push(data.slice(offset, offset + 3));
+  const centers = extractPalette(samples, count);
+  const colors = centers.map(color =>
+    "#" + color.map(value => Math.round(value).toString(16).padStart(2, "0")).join(""));
+  const first = new Uint8Array(data.length);
+  const fifth = new Uint8Array(data.length);
+  const layers = count === 5 ? [] : Array.from({ length: Math.ceil(count / 4) }, () => new Uint8Array(data.length));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const source = (y * width + x) * 4;
+      const destination = ((height - 1 - y) * width + x) * 4;
+      const ink = nearest(data.subarray(source, source + 3), centers);
+      // The pressure solver uses the same five interface fields at every photo depth.
+      const phase = ink % 5;
+      if (phase === 4) fifth[destination] = 255;
+      else first[destination + phase] = 255;
+      if (layers.length) layers[ink >> 2][destination + (ink % 4)] = 255;
+    }
+  }
+  return { width, height, first, fifth, layers, colors };
+}
+
+export async function readPhoto(source, signal) {
   const file = typeof source === "string" ? await downloadImage(source, signal) : source;
   if (file.size > maxBytes) throw new Error("Choose an image smaller than 24 MB.");
   if (file.type === "image/svg+xml") throw new Error("Choose a photo in a raster format such as JPEG, PNG, or WebP.");
@@ -107,24 +131,7 @@ export async function preparePhoto(source, signal) {
     const scale = Math.max(width / image.width, height / image.height);
     const w = image.width * scale, h = image.height * scale;
     ctx.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
-    const { data } = ctx.getImageData(0, 0, width, height);
-    const samples = [];
-    for (let offset = 0; offset < data.length; offset += 16) samples.push(data.slice(offset, offset + 3));
-    const centers = extractPalette(samples);
-    const colors = centers.map(color =>
-      "#" + color.map(value => Math.round(value).toString(16).padStart(2, "0")).join(""));
-    const first = new Uint8Array(data.length);
-    const fifth = new Uint8Array(data.length);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const source = (y * width + x) * 4;
-        const destination = ((height - 1 - y) * width + x) * 4;
-        const ink = nearest(data.subarray(source, source + 3), centers);
-        if (ink === 4) fifth[destination] = 255;
-        else first[destination + ink] = 255;
-      }
-    }
-    return { width, height, first, fifth, colors: [...colors, colors[0]] };
+    return ctx.getImageData(0, 0, width, height).data;
   } finally {
     image.close();
   }

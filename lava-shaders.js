@@ -161,6 +161,15 @@ void main() {
   velocity = vec4(0, 0, 1.0 - uv.y, 0);
 }`;
 
+export const photoSeedShader = `${header}
+out vec4 pigment;
+uniform vec2 gridStep;
+void main() {
+  vec2 d = 0.25 * gridStep;
+  pigment = 0.25 * (texture(a, uv + d) + texture(a, uv - d)
+      + texture(a, uv + vec2(d.x, -d.y)) + texture(a, uv + vec2(-d.x, d.y)));
+}`;
+
 export const fillShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
@@ -427,12 +436,19 @@ void main() {
   result = v;
 }`;
 
-export const transportShader = `${header}
+export const transportShader = (photo = false) => `${header}
+${photo ? "#define PHOTO_PIGMENTS" : ""}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 
 struct Ink { vec4 a; float b; };
-Ink at(vec2 offset) { return Ink(sampleAt(a, offset), sampleAt(b, offset).r); }
+Ink at(vec2 offset) {
+#ifdef PHOTO_PIGMENTS
+  return Ink(sampleAt(a, offset), 0.0);
+#else
+  return Ink(sampleAt(a, offset), sampleAt(b, offset).r);
+#endif
+}
 vec4 minmod(vec4 x, vec4 y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
 float minmod(float x, float y) { return 0.5 * (sign(x) + sign(y)) * min(abs(x), abs(y)); }
 
@@ -468,6 +484,9 @@ Ink flux(vec2 cell, vec2 axis, vec2 flow) {
   float limiter = mix(1.0, 2.0, ribbons ? 1.0 : strand);
   slopeA = minmod(limiter * slopeA, 0.5 * (backA + aheadA));
   slopeB = minmod(limiter * slopeB, 0.5 * (backB + aheadB));
+#ifdef PHOTO_PIGMENTS
+  return Ink(speed * (upwind.a + correction * slopeA), 0.0);
+#else
   float leftMass = phase(left.a, left.b), rightMass = phase(right.a, right.b);
   float combed = clamp(-min(sampleAt(b, cell).g, sampleAt(b, cell + axis).g), 0.0, 1.0);
   float diffusion = influence * (1.0 - 0.95 * combed);
@@ -481,6 +500,7 @@ Ink flux(vec2 cell, vec2 axis, vec2 flow) {
   float fifth = speed * (upwind.b + correction * slopeB) + transport * donor.b
       + mixing * (left.b / max(0.001, leftMass) - right.b / max(0.001, rightMass));
   return Ink(first, fifth);
+#endif
 }
 
 void main() {
@@ -499,6 +519,9 @@ void main() {
   // Remove the residual compression of a spatially uniform material.
   float volume = 1.0 + outward.x + outward.y - west - south;
   vec4 mass = max(vec4(0), here.a * volume - right.a + left.a - top.a + bottom.a);
+#ifdef PHOTO_PIGMENTS
+  pigmentA = mass;
+#else
   float fifth = max(0.0, here.b * volume - right.b + left.b - top.b + bottom.b);
   float cap = max(1.0, phase(mass, fifth));
   pigmentA = mass / cap;
@@ -515,6 +538,7 @@ void main() {
       pigmentA.x = 1.0;
     }
   }
+#endif
 }`;
 
 export const colorGuideShader = `${header}
@@ -676,7 +700,8 @@ void main() {
   pigmentB = vec4(fifth * ratio, cellAt(g).r, 0, 0);
 }`;
 
-export const brushShader = `${header}
+export const brushShader = (photo = false) => `${header}
+${photo ? "#define PHOTO_PIGMENTS" : ""}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
@@ -692,12 +717,14 @@ void pullPigments(vec2 point) {
   vec3 xs, ys, wx, wy;
   cubicCoordinates(point, xs, ys, wx, wy);
   pigmentA = reconstruct(a, xs, ys, wx, wy);
+#ifndef PHOTO_PIGMENTS
   pigmentB.r = reconstruct(b, xs, ys, wx, wy).r;
   float total = phase(pigmentA, pigmentB.r);
   float divisor = fullCanvas && total > 0.001 ? total : max(1.0, total);
   pigmentA /= divisor;
   pigmentB.r /= divisor;
   if (fullCanvas && total <= 0.001) fillPigments(pigmentA, pigmentB.r);
+#endif
 }
 
 void resolveCombPigments() {
@@ -744,7 +771,10 @@ SmudgeInk smudgeFlux(vec2 cell, vec2 axis, vec2 scale, vec2 direction) {
   float slopeFifth = 0.5 * (sign(backFifth) + sign(forwardFifth)) * min(abs(backFifth), abs(forwardFifth));
   vec4 first = from + correction * slope;
   fifth += correction * slopeFifth;
-  float total = fullCanvas ? max(0.001, phase(first, fifth)) : 1.0;
+  float total = 1.0;
+#ifndef PHOTO_PIGMENTS
+  if (fullCanvas) total = max(0.001, phase(first, fifth));
+#endif
   return SmudgeInk(speed * first / total, speed * fifth / total);
 }
 
@@ -797,7 +827,9 @@ void main() {
     vec2 shift = motion * strength * (mix(4.2 + 1.5 * grip, 2.1, wake) * tooth * edge);
     if (dot(shift, shift) > 0.00000001) {
       pullPigments(uv - shift / scale);
+#ifndef PHOTO_PIGMENTS
       resolveCombPigments();
+#endif
       pigmentB.g = mix(min(pigmentB.g, -0.98 * edge), max(0.0, pigmentB.g), wake);
       velocity.xy *= 1.0 - 0.92 * edge * (1.0 - wake);
       velocity.xy += shift * (2.8 * grip);
@@ -827,6 +859,76 @@ void main() {
   float activationWeight = tool == 8 ? max(wake, float(stirring) * grip * 0.55) : mix(1.0, 0.64, grip);
   velocity.w = max(history, contact * activationWeight);
   velocity.xy = clamp(velocity.xy, vec2(-0.44), vec2(0.44));
+}`;
+
+export const releaseShader = `${header}
+out vec4 velocity;
+uniform vec2 point, motion;
+uniform float radius;
+
+float stream(vec2 position, vec2 axis, float width, float reach) {
+  vec2 scale = vec2(4.0 / 3.0, 1.0);
+  vec2 offset = (position - point) * scale - axis * (0.24 * reach);
+  float along = dot(offset, axis) / reach;
+  float across = dot(offset, vec2(-axis.y, axis.x)) / width;
+  float taper = max(0.0, 1.0 - along * along - across * across);
+  vec2 wall = min(position, 1.0 - position) * scale;
+  return across * width * taper * taper * smoothstep(0.0, width, min(wall.x, wall.y));
+}
+
+void main() {
+  velocity = cellAt(a);
+  float speed = length(motion);
+  vec2 axis = motion / speed;
+  float grip = paintGrip();
+  float width = radius * mix(0.74, 0.48, grip);
+  float reach = radius * mix(1.20, 0.73, grip);
+  vec2 h = pixel();
+  vec2 corner = uv + 0.5 * h;
+  float here = stream(corner, axis, width, reach);
+  vec2 jet = vec2(here - stream(corner - h * north, axis, width, reach),
+                  stream(corner - h * east, axis, width, reach) - here) / h.y;
+  vec2 offset = (uv - point) * vec2(4.0 / 3.0, 1.0) - axis * (0.24 * reach);
+  vec2 elliptical = vec2(dot(offset, axis) / reach, dot(offset, vec2(-axis.y, axis.x)) / width);
+  float weight = 1.0 - smoothstep(0.56, 1.10, length(elliptical));
+  if (weight <= 0.0) return;
+  if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
+  float power = smoothstep(0.018, 0.48, speed);
+  velocity.xy = clamp(velocity.xy + jet * power * mix(0.40, 0.23, grip), vec2(-0.44), vec2(0.44));
+  velocity.w = max(velocity.w, weight * mix(0.93, 0.66, grip) * mix(0.60, 1.0, power));
+}`;
+
+export const photoDisplayShader = `${header}
+uniform vec3 palette[20];
+uniform int inkCount;
+out vec4 color;
+void main() {
+  vec4 groups[5] = vec4[5](texture(a, uv), texture(b, uv), texture(c, uv), texture(d, uv), texture(e, uv));
+  float amounts[20];
+  vec2 leaders = vec2(0.0);
+  ivec2 leadingInks = ivec2(-1);
+  for (int ink = 0; ink < 20; ink++) {
+    float amount = ink < inkCount ? groups[ink / 4][ink % 4] + float(ink) * 0.00007 : 0.0;
+    amounts[ink] = amount;
+    if (amount > leaders.x) {
+      leaders = vec2(amount, leaders.x);
+      leadingInks = ivec2(ink, leadingInks.x);
+    } else if (amount > leaders.y) {
+      leaders.y = amount;
+      leadingInks.y = ink;
+    }
+  }
+  vec3 material = vec3(0.0);
+  float coverage = 0.0;
+  for (int ink = 0; ink < 20; ink++) {
+    float margin = amounts[ink] - 0.5 * (leaders.x + leaders.y);
+    float edge = max(0.00015, 0.8 * fwidth(margin));
+    float weight = smoothstep(-edge, edge, margin);
+    if (ink != leadingInks.x && ink != leadingInks.y) weight = 0.0;
+    coverage += weight;
+    material += weight * palette[ink];
+  }
+  color = vec4(pow(clamp(material / max(coverage, 0.001), 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;
 
 export const waxDisplayShader = `${header}
