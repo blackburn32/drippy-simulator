@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=42";
+import { createEngine } from "./engine.js?v=43";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=42";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=43";
 import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL, PHOTO_COLOR_COUNT } from "./setup.js?v=4";
 import { photoPigments, readPhoto } from "./photo.js?v=3";
 import { minimumCoastSpeed, recordStrokePoint, strokeReleaseVelocity } from "./stroke-motion.js?v=1";

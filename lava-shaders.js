@@ -890,13 +890,17 @@ void main() {
   if (power <= 0.0) return;
   vec2 axis = motion / speed;
   float grip = paintGrip();
-  // Water-like smudges keep moving ahead as a broad jet. Thick paint
-  // and the comb keep a shorter wake near the end of the stroke.
+  // Extend the forward jet on fast flicks without raising the solver's
+  // velocity limit. The added reach fades out as the liquid gets thicker.
   float fluidity = smudge ? pow(1.0 - viscosity, 1.45) : 0.0;
+  float flick = smoothstep(0.45, 1.10, speed) * (1.0 - smoothstep(0.05, 0.60, viscosity));
+  flick *= smudge ? 1.0 : 0.65;
   float wake = power * (2.0 - power);
-  vec2 extent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip) * mix(0.60, 1.0, wake)
-                          + fluidity * wake * vec2(1.55, 0.48));
-  float lead = (0.24 + 0.13 * fluidity * wake) * extent.x;
+  vec2 baseExtent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip) * mix(0.60, 1.0, wake)
+                              + fluidity * wake * vec2(1.55, 0.48));
+  vec2 extraExtent = min(radius, 0.11) * flick * vec2(1.85, 0.66);
+  vec2 extent = baseExtent + extraExtent;
+  float lead = (0.24 + 0.13 * fluidity * wake) * baseExtent.x + 0.72 * extraExtent.x;
   vec2 h = pixel();
   vec2 corner = uv + 0.5 * h;
   float here = stream(corner, axis, extent, lead);
@@ -905,7 +909,7 @@ void main() {
   float weight = 1.0 - smoothstep(0.56, 1.10, length(jetCoordinates(uv, axis, extent, lead)));
   if (weight <= 0.0) return;
   if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
-  float impulse = mix(0.40, 0.23, grip) + 0.76 * fluidity;
+  float impulse = mix(0.40, 0.23, grip) + 0.76 * fluidity + 0.86 * flick;
   velocity.xy = clamp(velocity.xy + jet * power * impulse, vec2(-0.44), vec2(0.44));
   velocity.w = max(velocity.w, weight * (mix(0.93, 0.66, grip) + 0.07 * fluidity) * wake);
 }`;
