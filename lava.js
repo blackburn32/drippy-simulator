@@ -6,9 +6,10 @@ import {
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
+export const PHOTO_PATTERN = 13;
 export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
 export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN
-  || pattern === RIBBONS_PATTERN;
+  || pattern === RIBBONS_PATTERN || pattern === PHOTO_PATTERN;
 const colorDefaults = { viscosity: 45, mixing: 0 };
 const patternDefaults = { ...colorDefaults, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
@@ -19,6 +20,7 @@ export const liquidDefaults = {
   0: patternDefaults,
   [LAVA_PATTERN]: { ...colorDefaults, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { ...colorDefaults, tension: 23, buoyancy: 50 },
+  [PHOTO_PATTERN]: patternDefaults,
 };
 
 const localSteps = 150;
@@ -224,7 +226,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function reset(pattern, sourceTextures) {
-    ribbons = pattern === RIBBONS_PATTERN || isSeedPattern(pattern);
+    ribbons = pattern === RIBBONS_PATTERN || pattern === PHOTO_PATTERN || isSeedPattern(pattern);
     if (sourceTextures) {
       run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })), u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
     } else {

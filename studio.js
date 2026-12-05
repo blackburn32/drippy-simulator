@@ -1,7 +1,8 @@
-import { createEngine } from "./engine.js?v=37";
+import { createEngine } from "./engine.js?v=39";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN } from "./lava.js?v=37";
-import { themes, shownPalette, linearPalette, readSetup, setupURL } from "./setup.js?v=1";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=39";
+import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL } from "./setup.js?v=2";
+import { preparePhoto } from "./photo.js?v=1";
 
 const tools = {
   drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
@@ -26,6 +27,13 @@ const notice = document.querySelector("#notice");
 const error = document.querySelector("#error");
 const toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
 const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
+const photoButton = document.querySelector("#photo-preset");
+const photoFile = document.querySelector("#photo-file");
+const photoFileButton = document.querySelector("#photo-file-button");
+const photoURLToggle = document.querySelector("#photo-url-toggle");
+const photoForm = document.querySelector("#photo-url-form");
+const photoURLInput = document.querySelector("#photo-url");
+const photoStatus = document.querySelector("#photo-status");
 const canvasTab = document.querySelector("#tab-canvas");
 const lavaButton = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
 const lavaPreview = lavaButton.querySelector("canvas");
@@ -55,9 +63,14 @@ let monochrome = initial.mono !== 0;
 let inverted = initial.mono === 2;
 let colors = normalColors;
 let pigmentColors;
+let presetPigmentColors;
 let selectedInk = initial.ink;
 let selectedTool = initial.brush;
 let selectedPattern = initial.pattern;
+let lastPreset = selectedPattern;
+let photo;
+let photoRequest;
+let linkedPhoto = initial.image;
 let theme = initial.theme;
 let engine;
 let previewEngine;
@@ -89,9 +102,12 @@ function updateSetupURL() {
   urlUpdateQueued = true;
   queueMicrotask(() => {
     urlUpdateQueued = false;
+    if (photoRequest?.startup) return;
     const current = readCurrent();
+    const selectedPhoto = selectedPattern === PHOTO_PATTERN ? photo : undefined;
     const url = setupURL(siteRoot, {
-      pattern: selectedPattern, theme, colors: normalColors, mono: monochrome ? (inverted ? 2 : 1) : 0,
+      pattern: lastPreset, theme, colors: normalColors, mono: monochrome ? (inverted ? 2 : 1) : 0,
+      image: selectedPhoto?.url ?? linkedPhoto, photoColors: selectedPhoto?.colors,
       brush: selectedTool, ink: selectedInk, size: Number(size.value), viscosity: Number(viscosity.value),
       current: current.pattern, intensity: current.intensity, reversed: current.reversed, playing,
     });
@@ -116,7 +132,7 @@ function selectInk(index) {
 }
 
 function updatePalette() {
-  colors = shownPalette(normalColors, monochrome ? (inverted ? 2 : 1) : 0);
+  colors = shownPalette(editablePalette(), monochrome ? (inverted ? 2 : 1) : 0);
   monochromeButton.setAttribute("aria-pressed", monochrome);
   inkInput.disabled = monochrome;
   const shuffleLabel = monochrome ? "Invert black and white" : "Shuffle palette";
@@ -130,9 +146,15 @@ function updatePalette() {
   });
   selectInk(selectedInk);
   pigmentColors = linearPalette(colors);
+  presetPigmentColors = selectedPattern === PHOTO_PATTERN
+    ? linearPalette(shownPalette(normalColors, monochrome ? (inverted ? 2 : 1) : 0)) : pigmentColors;
   document.documentElement.style.setProperty("--ink-1", colors[0]);
   invalidatePreviews();
   schedule();
+}
+
+function editablePalette() {
+  return selectedPattern === PHOTO_PATTERN ? photo.colors : normalColors;
 }
 
 function selectTool(name) {
@@ -147,8 +169,13 @@ function usesFluid() {
 }
 
 function showPattern(pattern) {
+  const paletteChanged = selectedPattern === PHOTO_PATTERN || pattern === PHOTO_PATTERN;
   selectedPattern = pattern;
+  if (pattern !== PHOTO_PATTERN) lastPreset = pattern;
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
+  photoButton.hidden = !photo;
+  photoButton.setAttribute("aria-pressed", pattern === PHOTO_PATTERN);
+  if (paletteChanged) updatePalette();
   showLiquidSettings();
   currentPanel.hidden = !usesFluid();
   updateSetupURL();
@@ -170,18 +197,22 @@ function showLiquidSettings() {
 
 function saveArtwork(motion) {
   if (history.length === historyLimit) engine.recycle(history.shift().image);
-  history.push({ image: engine.snapshot(), pattern: selectedPattern, motion });
+  history.push({ image: engine.snapshot(), pattern: selectedPattern, motion, photo, lastPreset });
   undoButton.disabled = false;
 }
 
 function undo() {
   if (!engine || !history.length) return;
+  cancelPhotoRequest();
   finishStroke();
   settling = undefined;
   flush();
   const previous = history.pop();
   engine.restore(previous.image);
+  photo = previous.photo;
+  lastPreset = previous.lastPreset;
   showPattern(previous.pattern);
+  showPhotoStatus();
   if (previous.motion) {
     currentBeforeLava = previous.motion.beforeLava;
     setCurrent(previous.motion.current);
@@ -336,7 +367,7 @@ function schedulePreviews() {
 
 const previewCanvas = document.createElement("canvas");
 
-function drawPreview(thumbnail) {
+function drawPreview(thumbnail, previewColors = presetPigmentColors) {
   const { left, top, right, bottom } = visibleCanvas();
   const cropWidth = (right - left) * previewCanvas.width;
   const cropHeight = (bottom - top) * previewCanvas.height;
@@ -345,7 +376,7 @@ function drawPreview(thumbnail) {
   const height = Math.max(1, Math.round(cropHeight * scale));
   if (thumbnail.width !== width) thumbnail.width = width;
   if (thumbnail.height !== height) thumbnail.height = height;
-  previewEngine.render(pigmentColors, 0, flowAmount);
+  previewEngine.render(previewColors, 0, flowAmount);
   thumbnail.getContext("2d").drawImage(previewCanvas, left * previewCanvas.width, top * previewCanvas.height,
     cropWidth, cropHeight, 0, 0, width, height);
 }
@@ -359,6 +390,12 @@ function renderPreviews(now) {
       if (!previewEngine) {
         previewEngine = createEngine(previewCanvas, resolution);
         previewEngine.configureFill(true, false);
+      }
+      if (photo && previewEngine.supportsLava) {
+        const photoColors = linearPalette(shownPalette(photo.colors, monochrome ? (inverted ? 2 : 1) : 0));
+        previewEngine.configureLiquid({ ...liquidDefaults[PHOTO_PATTERN], viscosity: Number(viscosity.value) });
+        previewEngine.importPhoto(photo.asset);
+        drawPreview(photoButton.querySelector("canvas"), photoColors);
       }
       // Lava Lamp is last so its simulation can continue after the still previews.
       for (const button of patternButtons) {
@@ -541,19 +578,25 @@ canvas.addEventListener("keydown", event => {
   positionCursor(keyboardPoint);
 });
 
-patternButtons.forEach(button => button.addEventListener("click", () => {
+function selectCanvas(pattern, nextPhoto = photo, keepCurrent = false) {
   if (!engine) return;
   finishStroke();
   settling = undefined;
   flush();
-  const pattern = Number(button.dataset.pattern);
   const wasLava = selectedPattern === LAVA_PATTERN;
   const isLava = pattern === LAVA_PATTERN;
   const motion = wasLava || isLava ? { current: readCurrent(), beforeLava: currentBeforeLava } : undefined;
   saveArtwork(motion);
+  photo = nextPhoto;
   showPattern(pattern);
-  engine.preset(pattern, presetSeed);
-  if (isLava) {
+  if (pattern === PHOTO_PATTERN) {
+    engine.importPhoto(photo.asset);
+  } else {
+    engine.preset(pattern, presetSeed);
+  }
+  if (keepCurrent) {
+    currentBeforeLava = undefined;
+  } else if (isLava) {
     if (!wasLava) currentBeforeLava = motion.current;
     setCurrent(lavaCurrent);
   } else if (wasLava) {
@@ -561,8 +604,87 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
     currentBeforeLava = undefined;
   }
   schedule();
+}
+
+patternButtons.forEach(button => button.addEventListener("click", () => {
+  cancelPhotoRequest();
+  selectCanvas(Number(button.dataset.pattern));
+  showPhotoStatus();
   notice.textContent = `${button.getAttribute("aria-label")} pattern loaded.`;
 }));
+
+function setPhotoStatus(message = "") {
+  photoStatus.textContent = message;
+  photoStatus.hidden = !message;
+}
+
+function showPhotoStatus() {
+  if (selectedPattern !== PHOTO_PATTERN) {
+    setPhotoStatus();
+  } else {
+    setPhotoStatus(photo.url ? "Image URL included in the share link." : "Local photo stays on this device.");
+  }
+}
+
+function cancelPhotoRequest() {
+  photoRequest?.controller.abort();
+  photoRequest = undefined;
+  linkedPhoto = undefined;
+}
+
+function showPhotoForm(open) {
+  photoForm.hidden = !open;
+  photoURLToggle.setAttribute("aria-expanded", open);
+  if (open) photoURLInput.focus();
+}
+
+async function loadPhoto(source, startup = false) {
+  if (!engine?.supportsLava) return;
+  cancelPhotoRequest();
+  const request = { controller: new AbortController(), startup };
+  photoRequest = request;
+  setPhotoStatus("Loading photo…");
+  try {
+    const asset = await preparePhoto(source, request.controller.signal);
+    if (photoRequest !== request || !engine) return;
+    const suppliedColors = startup && initial.photoColors;
+    const colors = suppliedColors ? [...suppliedColors, suppliedColors[0]] : [...asset.colors];
+    selectCanvas(PHOTO_PATTERN, { asset, colors, url: typeof source === "string" ? source : undefined }, startup);
+    photoRequest = undefined;
+    showPhotoForm(false);
+    showPhotoStatus();
+    notice.textContent = "Photo loaded as five liquid colors.";
+  } catch (cause) {
+    if (photoRequest !== request) return;
+    photoRequest = undefined;
+    if (startup) {
+      linkedPhoto = source;
+      selectTab(canvasTab);
+      if (toolbox.hidden) showToolbox(true);
+      photoURLInput.value = source;
+      showPhotoForm(true);
+    }
+    setPhotoStatus(cause.message);
+  }
+}
+
+photoButton.addEventListener("click", () => {
+  cancelPhotoRequest();
+  selectCanvas(PHOTO_PATTERN);
+  showPhotoStatus();
+});
+photoFileButton.addEventListener("click", () => photoFile.click());
+photoFile.addEventListener("change", () => {
+  if (photoFile.files[0]) loadPhoto(photoFile.files[0]);
+  photoFile.value = "";
+});
+photoURLToggle.addEventListener("click", () => showPhotoForm(photoForm.hidden));
+photoForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const url = hostedImageURL(photoURLInput.value.trim());
+  if (url) loadPhoto(url);
+  else setPhotoStatus("Enter a direct HTTPS image URL.");
+});
 
 size.addEventListener("input", () => {
   reflectRange(size);
@@ -626,7 +748,7 @@ resetLiquid.addEventListener("click", () => {
 });
 
 inkInput.addEventListener("input", () => {
-  normalColors[selectedInk] = inkInput.value;
+  editablePalette()[selectedInk] = inkInput.value;
   updatePalette();
 });
 monochromeButton.addEventListener("click", () => {
@@ -636,6 +758,10 @@ monochromeButton.addEventListener("click", () => {
 shuffleButton.addEventListener("click", () => {
   if (monochrome) {
     inverted = !inverted;
+  } else if (selectedPattern === PHOTO_PATTERN) {
+    const inks = photo.colors.slice(0, 5);
+    inks.push(inks.shift());
+    photo.colors = [...inks, inks[0]];
   } else {
     theme = (theme + 1) % themes.length;
     normalColors = [...themes[theme]];
@@ -719,12 +845,14 @@ function startEngine() {
     engine.configureFill(true, false);
     engine.configureMomentum(true);
     updateCurrent();
-    engine.preset(selectedPattern, presetSeed);
+    if (selectedPattern === PHOTO_PATTERN) engine.importPhoto(photo.asset);
+    else engine.preset(selectedPattern, presetSeed);
     render();
     invalidatePreviews();
     schedule();
     exportButton.disabled = false;
     motionButton.disabled = false;
+    photoFileButton.disabled = photoURLToggle.disabled = !engine.supportsLava;
     undoButton.disabled = true;
     error.hidden = true;
   } catch (cause) {
@@ -737,12 +865,14 @@ function startEngine() {
 canvas.addEventListener("webglcontextlost", event => {
   event.preventDefault();
   finishStroke();
+  cancelPhotoRequest();
   settling = undefined;
   pending.length = 0;
   engine = undefined;
   if (frame) cancelAnimationFrame(frame);
   frame = lastAnimation = 0;
   exportButton.disabled = undoButton.disabled = motionButton.disabled = true;
+  photoFileButton.disabled = photoURLToggle.disabled = true;
   cursor.hidden = true;
   error.textContent = "Graphics connection lost. The canvas will restart when it reconnects.";
   error.hidden = false;
@@ -753,3 +883,4 @@ updatePalette();
 selectTool(selectedTool);
 showMotion();
 startEngine();
+if (initial.image) loadPhoto(initial.image, true);

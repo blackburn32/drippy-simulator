@@ -30,6 +30,25 @@ function numberParam(params, key, min, max, fallback) {
   return number >= min && number <= max ? number : fallback;
 }
 
+export function hostedImageURL(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    url.hash = "";
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function decodeColors(value) {
+  return colorList.test(value) ? value.toLowerCase().split(".").map(color => "#" + color) : undefined;
+}
+
+function encodeColors(colors) {
+  return colors.slice(0, 5).map(color => color.slice(1)).join(".");
+}
+
 export function readSetup(url, defaultPlaying = true) {
   const params = url.searchParams;
   const [pathPattern, pathPalette] = url.pathname.match(/\/share\/([^/]+)\/([^/]+)(?:\/|$)/)?.slice(1) ?? [];
@@ -37,12 +56,13 @@ export function readSetup(url, defaultPlaying = true) {
   const preset = Object.hasOwn(patterns, pattern) ? pattern : "ribbons";
   const pathTheme = /^palette-[1-5]$/.test(pathPalette) ? Number(pathPalette.at(-1)) - 1 : 0;
   const theme = numberParam(params, "palette", 1, themes.length, pathTheme + 1) - 1;
-  const custom = params.get("colors");
-  const colors = colorList.test(custom) ? custom.toLowerCase().split(".").map(value => "#" + value) : themes[theme].slice(0, 5);
+  const colors = decodeColors(params.get("colors")) ?? themes[theme].slice(0, 5);
   const mono = numberParam(params, "mono", 0, 2, pathPalette === "bw" ? 1 : pathPalette === "bw-inverted" ? 2 : 0);
   const tool = params.get("brush");
   return {
     pattern: patterns[preset], theme, colors: [...colors, themes[theme][5]], mono,
+    image: hostedImageURL(params.get("image")),
+    photoColors: decodeColors(params.get("photoColors")),
     brush: brushNames.includes(tool) ? tool : "swirl",
     ink: numberParam(params, "ink", 1, 5, 1) - 1,
     size: numberParam(params, "size", 5, 100, 38),
@@ -59,9 +79,15 @@ export function setupURL(base, setup) {
   const theme = themes[setup.theme];
   const custom = setup.colors.slice(0, 5).some((color, index) => color !== theme[index]);
   const palette = setup.mono === 2 ? "bw-inverted" : setup.mono ? "bw" : `palette-${setup.theme + 1}`;
-  const url = new URL(`share/${preset}/${palette}/`, base);
-  if (setup.mono || custom) url.searchParams.set("palette", setup.theme + 1);
-  if (custom) url.searchParams.set("colors", setup.colors.slice(0, 5).map(color => color.slice(1)).join("."));
+  const url = new URL(setup.image ? "./" : `share/${preset}/${palette}/`, base);
+  if (setup.image) {
+    url.searchParams.set("image", setup.image);
+    url.searchParams.set("pattern", preset);
+    if (setup.photoColors) url.searchParams.set("photoColors", encodeColors(setup.photoColors));
+    if (setup.mono) url.searchParams.set("mono", setup.mono);
+  }
+  if (setup.image || setup.mono || custom) url.searchParams.set("palette", setup.theme + 1);
+  if (custom) url.searchParams.set("colors", encodeColors(setup.colors));
   const fields = {
     brush: setup.brush, ink: setup.ink + 1, size: setup.size, viscosity: setup.viscosity,
     current: setup.current, intensity: setup.intensity, reverse: Number(setup.reversed), motion: Number(setup.playing),
