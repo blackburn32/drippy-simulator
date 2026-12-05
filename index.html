@@ -7,7 +7,7 @@
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
   <link rel="stylesheet" href="./studio.css?v=21">
-  <script type="module" src="./studio.js?v=32"></script>
+  <script type="module" src="./studio.js?v=33"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -84,7 +84,7 @@
       <section id="panel-liquid" class="tab-panel" role="tabpanel" aria-labelledby="tab-liquid" hidden>
         <label class="range-label" for="viscosity">Viscosity <output id="viscosity-value" for="viscosity">45%</output></label>
         <div class="range-row">
-          <input id="viscosity" type="range" min="0" max="100" value="45" title="Lower values let strokes stir nearby liquid. Higher values hold paint-like grooves.">
+          <input id="viscosity" type="range" min="0" max="100" value="45" title="Low viscosity lets currents stretch the liquid into finer strands. High viscosity holds broader shapes and paint-like grooves.">
           <button id="reset-liquid" class="icon-button" type="button" aria-label="Reset viscosity" title="Reset viscosity"><svg aria-hidden="true"><use href="#icon-reset"/></svg></button>
         </div>
       </section>

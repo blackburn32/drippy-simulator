@@ -251,19 +251,26 @@ void main() {
 
 export const momentumShader = `${header}
 out vec4 momentum;
-uniform float toolFlow;
+uniform float toolFlow, viscosity;
 
 float currentStream(vec2 position) {
   vec2 p = position - 0.5;
   vec2 wall = sin(3.14159265 * position);
-  float envelope = wall.x * wall.y;
+  wall *= wall;
+  // Keep the current's center speed and closed walls. Widen the core as
+  // viscosity rises so nearby parts of the liquid move at similar speeds.
+  float response = (viscosity - 0.45) / (viscosity < 0.45 ? 0.45 : 0.55);
+  vec2 profile = wall + 0.90 * response * wall * (1.0 - wall);
   int pattern = int(currentFlow.x);
-  float shape = 0.0;
-  if (pattern == 1) shape = 0.32 * p.y;
-  else if (pattern == 2) shape = -0.42 * p.x;
-  else if (pattern == 3) shape = -0.105;
-  else if (pattern == 4) shape = 0.35 * p.x;
-  return shape * envelope * envelope;
+  if (pattern == 1) return 0.32 * p.y * wall.x * profile.y;
+  if (pattern == 2) return -0.42 * p.x * profile.x * wall.y;
+  if (pattern == 4) return 0.35 * p.x * profile.x * wall.y;
+  if (pattern != 3) return 0.0;
+
+  // Extend the nearly solid rotation of the vortex without flattening its center.
+  float envelope = wall.x * wall.y;
+  float rim = 1.0 - envelope;
+  return -0.105 * envelope * (1.0 - 0.90 * response * rim * rim);
 }
 
 vec2 drivenCurrent() {
@@ -323,6 +330,12 @@ void main() {
   vec3 f = vec3(texture(b, uv).z, sampleAt(b, east).z, sampleAt(b, north).z);
   float combed = clamp(-cellAt(e).g, 0.0, 1.0);
   v += mix(mix(0.105, liquid.x, f.x), 0.225, combed) * laplacian.xy;
+  // Viscous momentum also couples across several cells so a moving patch
+  // holds together across brush-generated wakes as well as driven currents.
+  vec2 reach = vec2(textureSize(a, 0)) / 48.0;
+  vec2 spread = 0.25 * (sampleAt(a, east * reach.x).xy + sampleAt(a, -east * reach.x).xy
+                      + sampleAt(a, north * reach.y).xy + sampleAt(a, -north * reach.y).xy);
+  v = mix(v, spread, 0.19 * viscosity * viscosity * (1.0 - 0.75 * combed));
 
   float k = curvature(vec2(0));
   vec2 faceCurvature = 0.5 * (k + vec2(curvature(east), curvature(north)));

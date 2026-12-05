@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=31";
+} from "./lava-shaders.js?v=33";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
@@ -35,7 +35,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const carry = compileProgram(carryShader, ["a"]);
   const stopCarry = compileProgram(stopCarryShader, ["a", "b", "c", "currentFlow"]);
   const forces = compileProgram(momentumShader, [
-    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope", "toolFlow",
+    "a", "b", "c", "d", "e", "ribbons", "liquid", "separation", "currentFlow", "carryMomentum", "carryEnvelope", "toolFlow", "viscosity",
   ]);
   const divergence = compileProgram(divergenceShader, ["a"]);
   const pressure = compileProgram(pressureShader, ["a", "b", "c", "currentFlow"]);
@@ -85,6 +85,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   let ribbons = false;
   let separation = 0;
   let toolFlow = 0;
+  let viscosityAmount = 0;
   let carryMomentum = false;
   let carryRunning = false;
   let fullCanvas = false;
@@ -93,13 +94,14 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   configure(liquidDefaults[LAVA_PATTERN]);
 
   function configure({ viscosity, mixing, tension, buoyancy }) {
+    viscosityAmount = viscosity / 100;
     const paint = Math.min(1, viscosity / 60);
     toolFlow = 1 - paint * paint * (3 - 2 * paint);
     // Keep explicit diffusion within the grid solver's stable range.
     const miscibility = Math.min(1, mixing / 65);
     separation = 1 - miscibility * miscibility * (3 - 2 * miscibility);
     const diffusion = 0.00075 * mixing;
-    liquid.set([0.025 + 0.205 * Math.sqrt(viscosity / 100), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
+    liquid.set([0.025 + 0.205 * Math.sqrt(viscosityAmount), diffusion, 0.0038 * tension, 0.02 * buoyancy]);
   }
 
   function configureCurrent(pattern, strength) {
@@ -174,6 +176,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
     if (program.uniforms.liquid) gl.uniform4fv(program.uniforms.liquid, liquid);
     if (program.uniforms.separation) gl.uniform1f(program.uniforms.separation, separation);
     if (program.uniforms.toolFlow) gl.uniform1f(program.uniforms.toolFlow, toolFlow);
+    if (program.uniforms.viscosity) gl.uniform1f(program.uniforms.viscosity, viscosityAmount);
     if (program.uniforms.currentFlow) gl.uniform2fv(program.uniforms.currentFlow, currentFlow);
     if (program.uniforms.carryMomentum) gl.uniform1i(program.uniforms.carryMomentum, Number(carryRunning));
     if (program.uniforms.carryEnvelope) {
