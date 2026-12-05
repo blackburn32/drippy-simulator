@@ -1,6 +1,6 @@
 import { createEngine } from "./engine.js?v=31";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=31";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=31";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -33,6 +33,8 @@ const error = document.querySelector("#error");
 const toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
 const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
 const canvasTab = document.querySelector("#tab-canvas");
+const lavaButton = document.querySelector(`[data-pattern="${LAVA_PATTERN}"]`);
+const lavaPreview = lavaButton.querySelector("canvas");
 const size = document.querySelector("#size");
 const currentPanel = document.querySelector("#current-controls");
 const currentButtons = Array.from(currentPanel.querySelectorAll("[data-current]"));
@@ -47,8 +49,10 @@ const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
 const resolution = lowPower ? 768 : 1200;
 const historyLimit = lowPower ? 6 : 8;
-const poolSeed = Math.random() * 900;
-const patternSeed = pattern => pattern === 2 ? poolSeed : 17;
+const presetSeed = 17;
+const lavaCurrent = { pattern: 2, intensity: 45, reversed: false };
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const previewInterval = 1000 / 15;
 
 let normalColors = [...themes[0]];
 let monochrome = false;
@@ -63,16 +67,19 @@ let engine;
 let previewEngine;
 let previewsDirty = true;
 let previewFrame = 0;
+let lastPreview = 0;
+let previewAge = 0;
 let activeStroke;
 let settling;
 let frame = 0;
-let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+let playing = !reducedMotion.matches;
 let flowTime = 0;
 const flowAmount = 0.65;
 const brushStrength = 0.58;
 const brushPulseInterval = 48;
 let currentPattern = 0;
 let reversedCurrent = false;
+let currentBeforeLava;
 let lastAnimation = 0;
 let cursorPoint;
 let keyboardPoint = [0.5, 0.5];
@@ -148,9 +155,9 @@ function showLiquidSettings() {
   engine.configureLiquid({ ...defaults, viscosity: Number(viscosity.value) });
 }
 
-function saveArtwork() {
+function saveArtwork(motion) {
   if (history.length === historyLimit) engine.recycle(history.shift().image);
-  history.push({ image: engine.snapshot(), pattern: selectedPattern });
+  history.push({ image: engine.snapshot(), pattern: selectedPattern, motion });
   undoButton.disabled = false;
 }
 
@@ -162,6 +169,10 @@ function undo() {
   const previous = history.pop();
   engine.restore(previous.image);
   showPattern(previous.pattern);
+  if (previous.motion) {
+    currentBeforeLava = previous.motion.beforeLava;
+    setCurrent(previous.motion.current);
+  }
   render();
   schedule();
   undoButton.disabled = !history.length;
@@ -301,44 +312,69 @@ function invalidatePreviews() {
 }
 
 function schedulePreviews() {
-  if (previewsDirty && engine && !toolbox.hidden && canvasTab.tabIndex === 0 && !previewFrame) {
+  const animateLava = previewEngine?.supportsLava && !lavaButton.disabled && playing && !reducedMotion.matches;
+  if ((previewsDirty || animateLava) && engine && !toolbox.hidden && canvasTab.tabIndex === 0 && !previewFrame) {
     previewFrame = requestAnimationFrame(renderPreviews);
   }
 }
 
 const previewCanvas = document.createElement("canvas");
 
-function renderPreviews() {
+function drawPreview(thumbnail) {
+  const { left, top, right, bottom } = visibleCanvas();
+  const cropWidth = (right - left) * previewCanvas.width;
+  const cropHeight = (bottom - top) * previewCanvas.height;
+  const scale = Math.min(160 / cropWidth, 104 / cropHeight);
+  const width = Math.max(1, Math.round(cropWidth * scale));
+  const height = Math.max(1, Math.round(cropHeight * scale));
+  if (thumbnail.width !== width) thumbnail.width = width;
+  if (thumbnail.height !== height) thumbnail.height = height;
+  previewEngine.render(pigmentColors, 0, flowAmount);
+  thumbnail.getContext("2d").drawImage(previewCanvas, left * previewCanvas.width, top * previewCanvas.height,
+    cropWidth, cropHeight, 0, 0, width, height);
+}
+
+function renderPreviews(now) {
   previewFrame = 0;
   if (!engine || toolbox.hidden || canvasTab.tabIndex !== 0) return;
-  previewsDirty = false;
   try {
-    if (!previewEngine) {
-      previewEngine = createEngine(previewCanvas, resolution);
-      previewEngine.configureFill(true, false);
+    if (previewsDirty) {
+      previewsDirty = false;
+      if (!previewEngine) {
+        previewEngine = createEngine(previewCanvas, resolution);
+        previewEngine.configureFill(true, false);
+      }
+      // Lava Lamp is last so its simulation can continue after the still previews.
+      for (const button of patternButtons) {
+        const pattern = Number(button.dataset.pattern);
+        if (button.disabled || (!previewEngine.supportsLava && !isSeedPattern(pattern))) continue;
+        previewEngine.configureLiquid(liquidDefaults[pattern]);
+        previewEngine.preset(pattern, presetSeed);
+        drawPreview(button.querySelector("canvas"));
+      }
+      previewEngine.configureCurrent(lavaCurrent.pattern, lavaCurrent.intensity / 100);
+      lastPreview = now;
+      previewAge = 0;
+    } else if (previewEngine?.supportsLava && !lavaButton.disabled
+      && playing && !reducedMotion.matches && now - lastPreview >= previewInterval) {
+      const seconds = Math.min((now - lastPreview) / 1000, 0.075);
+      lastPreview = now;
+      previewAge += seconds;
+      if (previewAge >= 12) {
+        previewEngine.preset(LAVA_PATTERN, presetSeed);
+        previewAge = 0;
+      }
+      previewEngine.advance(seconds, flowAmount);
+      drawPreview(lavaPreview);
     }
-    const { left, top, right, bottom } = visibleCanvas();
-    const cropWidth = (right - left) * previewCanvas.width;
-    const cropHeight = (bottom - top) * previewCanvas.height;
-    const scale = Math.min(160 / cropWidth, 104 / cropHeight);
-    for (const button of patternButtons) {
-      const thumbnail = button.querySelector("canvas");
-      const pattern = Number(button.dataset.pattern);
-      if (button.disabled || (!previewEngine.supportsLava && !isSeedPattern(pattern))) continue;
-      previewEngine.configureLiquid(liquidDefaults[pattern]);
-      previewEngine.preset(pattern, patternSeed(pattern));
-      previewEngine.render(pigmentColors, 0, flowAmount);
-      thumbnail.width = Math.max(1, Math.round(cropWidth * scale));
-      thumbnail.height = Math.max(1, Math.round(cropHeight * scale));
-      thumbnail.getContext("2d").drawImage(previewCanvas, left * previewCanvas.width, top * previewCanvas.height,
-        cropWidth, cropHeight, 0, 0, thumbnail.width, thumbnail.height);
-    }
+    schedulePreviews();
   } catch (cause) {
     console.warn("Could not render the pattern previews.", cause);
   }
 }
 
 window.addEventListener("resize", invalidatePreviews);
+reducedMotion.addEventListener("change", schedulePreviews);
 previewCanvas.addEventListener("webglcontextlost", event => {
   event.preventDefault();
   previewEngine = undefined;
@@ -491,9 +527,20 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
   finishStroke();
   settling = undefined;
   flush();
-  saveArtwork();
-  showPattern(Number(button.dataset.pattern));
-  engine.preset(selectedPattern, patternSeed(selectedPattern));
+  const pattern = Number(button.dataset.pattern);
+  const wasLava = selectedPattern === LAVA_PATTERN;
+  const isLava = pattern === LAVA_PATTERN;
+  const motion = wasLava || isLava ? { current: readCurrent(), beforeLava: currentBeforeLava } : undefined;
+  saveArtwork(motion);
+  showPattern(pattern);
+  engine.preset(pattern, presetSeed);
+  if (isLava) {
+    if (!wasLava) currentBeforeLava = motion.current;
+    setCurrent(lavaCurrent);
+  } else if (wasLava) {
+    setCurrent(currentBeforeLava);
+    currentBeforeLava = undefined;
+  }
   schedule();
   notice.textContent = `${button.getAttribute("aria-label")} pattern loaded.`;
 }));
@@ -503,6 +550,17 @@ size.addEventListener("input", () => {
   if (cursorPoint && !cursor.hidden) positionCursor(cursorPoint);
 });
 reflectRange(size);
+
+function readCurrent() {
+  return { pattern: currentPattern, intensity: Number(currentStrength.value), reversed: reversedCurrent };
+}
+
+function setCurrent({ pattern, intensity, reversed }) {
+  currentPattern = pattern;
+  currentStrength.value = intensity;
+  reversedCurrent = reversed;
+  updateCurrent();
+}
 
 function updateCurrent() {
   const intensity = Number(currentStrength.value) / 100;
@@ -580,6 +638,7 @@ motionButton.addEventListener("click", () => {
   lastAnimation = 0;
   showMotion();
   flush();
+  schedulePreviews();
   notice.textContent = playing ? "Liquid motion playing." : "Liquid motion paused.";
 });
 
@@ -632,11 +691,16 @@ function startEngine() {
       choice.disabled = !engine.supportsLava;
       choice.title = engine.supportsLava ? choice.getAttribute("aria-label") : "This pattern requires compatible floating-point WebGL rendering.";
     }
-    showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
+    showPattern(engine.supportsLava ? RIBBONS_PATTERN : Number(patternButtons[0].dataset.pattern));
     engine.configureFill(true, false);
     engine.configureMomentum(true);
-    updateCurrent();
-    engine.preset(selectedPattern, patternSeed(selectedPattern));
+    if (currentBeforeLava) {
+      setCurrent(currentBeforeLava);
+      currentBeforeLava = undefined;
+    } else {
+      updateCurrent();
+    }
+    engine.preset(selectedPattern, presetSeed);
     render();
     invalidatePreviews();
     schedule();
