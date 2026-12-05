@@ -1,6 +1,6 @@
-import { createEngine } from "./engine.js?v=30";
+import { createEngine } from "./engine.js?v=31";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, MONO_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=30";
+import { isFluidPattern, isSeedPattern, liquidDefaults, RIBBONS_PATTERN } from "./lava.js?v=31";
 
 const themes = [
   ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
@@ -24,12 +24,15 @@ const exportButton = document.querySelector("#export");
 const undoButton = document.querySelector("#undo");
 const motionButton = document.querySelector("#motion");
 const inkInput = document.querySelector("#ink-color");
+const monochromeButton = document.querySelector("#monochrome");
+const shuffleButton = document.querySelector("#shuffle");
 const help = document.querySelector("#canvas-help");
 const cursor = document.querySelector("#cursor");
 const notice = document.querySelector("#notice");
 const error = document.querySelector("#error");
 const toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
 const patternButtons = Array.from(document.querySelectorAll("[data-pattern]"));
+const canvasTab = document.querySelector("#tab-canvas");
 const size = document.querySelector("#size");
 const currentPanel = document.querySelector("#current-controls");
 const currentButtons = Array.from(currentPanel.querySelectorAll("[data-current]"));
@@ -44,9 +47,12 @@ const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
 const resolution = lowPower ? 768 : 1200;
 const historyLimit = lowPower ? 6 : 8;
+const poolSeed = Math.random() * 900;
+const patternSeed = pattern => pattern === 2 ? poolSeed : 17;
 
 let normalColors = [...themes[0]];
-const monochromeColors = ["#000000", "#ffffff", "#000000", "#ffffff", "#000000", "#000000"];
+let monochrome = false;
+let inverted = false;
 let colors = normalColors;
 let pigmentColors;
 let selectedInk = 0;
@@ -54,6 +60,9 @@ let selectedTool = "swirl";
 let selectedPattern = RIBBONS_PATTERN;
 let theme = 0;
 let engine;
+let previewEngine;
+let previewsDirty = true;
+let previewFrame = 0;
 let activeStroke;
 let settling;
 let frame = 0;
@@ -85,9 +94,16 @@ function selectInk(index) {
 }
 
 function updatePalette() {
+  const blackAndWhite = inverted ? ["#ffffff", "#000000"] : ["#000000", "#ffffff"];
+  colors = monochrome ? normalColors.map((_, index) => blackAndWhite[index % 2]) : normalColors;
+  monochromeButton.setAttribute("aria-pressed", monochrome);
+  inkInput.disabled = monochrome;
+  const shuffleLabel = monochrome ? "Invert black and white" : "Shuffle palette";
+  shuffleButton.title = shuffleLabel;
+  shuffleButton.setAttribute("aria-label", shuffleLabel);
+  shuffleButton.querySelector("use").setAttribute("href", monochrome ? "#icon-reverse" : "#icon-shuffle");
   swatches.forEach((swatch, index) => {
     const color = colors[index];
-    document.documentElement.style.setProperty(`--ink-${index + 1}`, color);
     swatch.style.setProperty("--ink", color);
     swatch.setAttribute("aria-label", `Ink ${index + 1}, ${color}`);
   });
@@ -95,6 +111,8 @@ function updatePalette() {
   pigmentColors = new Float32Array(colors.flatMap(color =>
     [1, 3, 5].map(start => (Number.parseInt(color.slice(start, start + 2), 16) / 255) ** 2.2)
   ));
+  document.documentElement.style.setProperty("--ink-1", colors[0]);
+  invalidatePreviews();
   schedule();
 }
 
@@ -110,11 +128,6 @@ function usesFluid() {
 
 function showPattern(pattern) {
   selectedPattern = pattern;
-  const palette = pattern === MONO_PATTERN ? monochromeColors : normalColors;
-  if (colors !== palette) {
-    colors = palette;
-    updatePalette();
-  }
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
   showLiquidSettings();
   currentPanel.hidden = !usesFluid();
@@ -234,6 +247,7 @@ function selectTab(tab) {
     option.tabIndex = selected ? 0 : -1;
     document.getElementById(option.getAttribute("aria-controls")).hidden = !selected;
   }
+  schedulePreviews();
 }
 
 function showToolbox(open) {
@@ -242,6 +256,7 @@ function showToolbox(open) {
   if (open) tabs.find(tab => tab.tabIndex === 0).focus();
   else toolboxToggle.focus();
   cursor.hidden = true;
+  if (open) schedulePreviews();
 }
 
 toolboxToggle.addEventListener("click", () => showToolbox(toolbox.hidden));
@@ -279,6 +294,56 @@ function visibleCanvas() {
     bottom: Math.min(1, (trayRect.bottom - canvasRect.top) / canvasRect.height),
   };
 }
+
+function invalidatePreviews() {
+  previewsDirty = true;
+  schedulePreviews();
+}
+
+function schedulePreviews() {
+  if (previewsDirty && engine && !toolbox.hidden && canvasTab.tabIndex === 0 && !previewFrame) {
+    previewFrame = requestAnimationFrame(renderPreviews);
+  }
+}
+
+const previewCanvas = document.createElement("canvas");
+
+function renderPreviews() {
+  previewFrame = 0;
+  if (!engine || toolbox.hidden || canvasTab.tabIndex !== 0) return;
+  previewsDirty = false;
+  try {
+    if (!previewEngine) {
+      previewEngine = createEngine(previewCanvas, resolution);
+      previewEngine.configureFill(true, false);
+    }
+    const { left, top, right, bottom } = visibleCanvas();
+    const cropWidth = (right - left) * previewCanvas.width;
+    const cropHeight = (bottom - top) * previewCanvas.height;
+    const scale = Math.min(160 / cropWidth, 104 / cropHeight);
+    for (const button of patternButtons) {
+      const thumbnail = button.querySelector("canvas");
+      const pattern = Number(button.dataset.pattern);
+      if (button.disabled || (!previewEngine.supportsLava && !isSeedPattern(pattern))) continue;
+      previewEngine.configureLiquid(liquidDefaults[pattern]);
+      previewEngine.preset(pattern, patternSeed(pattern));
+      previewEngine.render(pigmentColors, 0, flowAmount);
+      thumbnail.width = Math.max(1, Math.round(cropWidth * scale));
+      thumbnail.height = Math.max(1, Math.round(cropHeight * scale));
+      thumbnail.getContext("2d").drawImage(previewCanvas, left * previewCanvas.width, top * previewCanvas.height,
+        cropWidth, cropHeight, 0, 0, thumbnail.width, thumbnail.height);
+    }
+  } catch (cause) {
+    console.warn("Could not render the pattern previews.", cause);
+  }
+}
+
+window.addEventListener("resize", invalidatePreviews);
+previewCanvas.addEventListener("webglcontextlost", event => {
+  event.preventDefault();
+  previewEngine = undefined;
+});
+previewCanvas.addEventListener("webglcontextrestored", invalidatePreviews);
 
 function visiblePoint(point) {
   const { left, top, right, bottom } = visibleCanvas();
@@ -428,8 +493,7 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
   flush();
   saveArtwork();
   showPattern(Number(button.dataset.pattern));
-  const seed = selectedPattern === 2 ? Math.random() * 900 : 17;
-  engine.preset(selectedPattern, seed);
+  engine.preset(selectedPattern, patternSeed(selectedPattern));
   schedule();
   notice.textContent = `${button.getAttribute("aria-label")} pattern loaded.`;
 }));
@@ -444,6 +508,15 @@ function updateCurrent() {
   const intensity = Number(currentStrength.value) / 100;
   currentParameters.hidden = currentPattern === 0;
   currentButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.current) === currentPattern));
+  currentPanel.classList.toggle("reversed", reversedCurrent);
+  const directions = reversedCurrent
+    ? ["Left", "Down", "Counterclockwise", "Left eddy counterclockwise, right eddy clockwise"]
+    : ["Right", "Up", "Clockwise", "Left eddy clockwise, right eddy counterclockwise"];
+  for (const [index, direction] of directions.entries()) {
+    const button = currentButtons[index + 1];
+    button.setAttribute("aria-description", direction);
+    button.title = `${button.getAttribute("aria-label")} · ${direction}`;
+  }
   currentReverse.setAttribute("aria-pressed", reversedCurrent);
   reflectRange(currentStrength);
   engine?.configureCurrent(currentPattern, reversedCurrent ? -intensity : intensity);
@@ -473,18 +546,22 @@ resetLiquid.addEventListener("click", () => {
 });
 
 inkInput.addEventListener("input", () => {
-  colors[selectedInk] = inkInput.value;
+  normalColors[selectedInk] = inkInput.value;
   updatePalette();
 });
-document.querySelector("#shuffle").addEventListener("click", () => {
-  if (selectedPattern === MONO_PATTERN) {
-    [colors[0], colors[1]] = [colors[1], colors[0]];
+monochromeButton.addEventListener("click", () => {
+  monochrome = !monochrome;
+  updatePalette();
+});
+shuffleButton.addEventListener("click", () => {
+  if (monochrome) {
+    inverted = !inverted;
   } else {
     theme = (theme + 1) % themes.length;
-    colors = normalColors = [...themes[theme]];
+    normalColors = [...themes[theme]];
   }
   updatePalette();
-  notice.textContent = "Loaded a new ink palette.";
+  notice.textContent = monochrome ? "Black and white inverted." : "Loaded a new ink palette.";
 });
 toolButtons.forEach(button => button.addEventListener("click", () => selectTool(button.dataset.tool)));
 undoButton.addEventListener("click", undo);
@@ -553,14 +630,15 @@ function startEngine() {
       return isFluidPattern(pattern) && !isSeedPattern(pattern);
     })) {
       choice.disabled = !engine.supportsLava;
-      choice.title = engine.supportsLava ? "" : "This pattern requires compatible floating-point WebGL rendering.";
+      choice.title = engine.supportsLava ? choice.getAttribute("aria-label") : "This pattern requires compatible floating-point WebGL rendering.";
     }
     showPattern(engine.supportsLava ? RIBBONS_PATTERN : 1);
     engine.configureFill(true, false);
     engine.configureMomentum(true);
     updateCurrent();
-    engine.preset(selectedPattern, 17);
+    engine.preset(selectedPattern, patternSeed(selectedPattern));
     render();
+    invalidatePreviews();
     schedule();
     exportButton.disabled = false;
     motionButton.disabled = false;

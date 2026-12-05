@@ -1,5 +1,5 @@
 import { vertexShader, pigmentShader, displayShader } from "./shaders.js?v=16";
-import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=30";
+import { createLava, isFluidPattern, isSeedPattern } from "./lava.js?v=31";
 
 export function createEngine(canvas, width) {
   canvas.width = width;

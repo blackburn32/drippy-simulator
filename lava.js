@@ -2,14 +2,13 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, projectShader, refineShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=30";
+} from "./lava-shaders.js?v=31";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;
-export const MONO_PATTERN = 12;
 export const isSeedPattern = pattern => Number.isInteger(pattern) && pattern >= 0 && pattern <= 4;
 export const isFluidPattern = pattern => isSeedPattern(pattern) || pattern === LAVA_PATTERN
-  || pattern === RIBBONS_PATTERN || pattern === MONO_PATTERN;
+  || pattern === RIBBONS_PATTERN;
 const colorDefaults = { viscosity: 45, mixing: 0 };
 const patternDefaults = { ...colorDefaults, tension: 30, buoyancy: 29 };
 export const liquidDefaults = {
@@ -20,7 +19,6 @@ export const liquidDefaults = {
   0: patternDefaults,
   [LAVA_PATTERN]: { ...colorDefaults, tension: 68, buoyancy: 50 },
   [RIBBONS_PATTERN]: { ...colorDefaults, tension: 23, buoyancy: 50 },
-  [MONO_PATTERN]: patternDefaults,
 };
 
 const localSteps = 150;
@@ -30,7 +28,7 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   const height = width * 3 / 4;
   const carrySteps = Math.round(780 * width / 192);
   const textureNames = ["a", "b", "c", "d", "e", "f", "g"];
-  const seed = compileProgram(seedShader, ["ribbons", "monochrome", "fullCanvas"]);
+  const seed = compileProgram(seedShader, ["ribbons", "fullCanvas"]);
   const seedPattern = compileProgram(patternSeedShader, ["a", "b", "gridStep", "fullCanvas"]);
   const fill = compileProgram(fillShader, ["a", "b", "c"]);
   const geometry = compileProgram(geometryShader, ["a", "b", "separation"]);
@@ -213,11 +211,11 @@ export function createLava(gl, compileProgram, displayWidth, displayHeight) {
   }
 
   function reset(pattern, sourceTextures) {
-    ribbons = pattern === RIBBONS_PATTERN || pattern === MONO_PATTERN || isSeedPattern(pattern);
+    ribbons = pattern === RIBBONS_PATTERN || isSeedPattern(pattern);
     if (sourceTextures) {
       run(seedPattern, current.all, sourceTextures.map(texture => ({ texture })), u => gl.uniform2f(u.gridStep, 1 / width, 1 / height));
     } else {
-      run(seed, current.all, [], u => gl.uniform1i(u.monochrome, Number(pattern === MONO_PATTERN)));
+      run(seed, current.all, []);
     }
     clearPressure();
     if (!fullCanvas) updateGoal();

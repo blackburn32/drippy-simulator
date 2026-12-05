@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#171419">
   <meta name="description" content="A browser-based marbling studio. Drop, pull, and swirl ink into your own artwork.">
   <title>DrippySim — Marbling Studio</title>
-  <link rel="stylesheet" href="./studio.css?v=20">
-  <script type="module" src="./studio.js?v=30"></script>
+  <link rel="stylesheet" href="./studio.css?v=21">
+  <script type="module" src="./studio.js?v=31"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -29,10 +29,11 @@
     <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
     <symbol id="icon-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m6.5 17.5 11-11"/></symbol>
     <symbol id="icon-horizontal" viewBox="0 0 24 24"><path d="M3 12h17m-5-5 5 5-5 5"/></symbol>
-    <symbol id="icon-vertical" viewBox="0 0 24 24"><path d="M12 3v17m-5-5 5 5 5-5"/></symbol>
-    <symbol id="icon-vortex" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.8 7.2M15 10h5V5"/><path d="M9 12a3 3 0 1 0 3-3"/></symbol>
-    <symbol id="icon-eddies" viewBox="0 0 24 24"><path d="M4 8a5 5 0 1 1 0 8m0-5V8h3m13 8a5 5 0 1 1 0-8m0 5v3h-3"/></symbol>
+    <symbol id="icon-vertical" viewBox="0 0 24 24"><path d="M12 21V4m-5 5 5-5 5 5"/></symbol>
+    <symbol id="icon-vortex" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-8 8m-3 3 3-3 3 3"/></symbol>
+    <symbol id="icon-eddies" viewBox="0 0 24 24"><path d="M6.5 7.5a4.5 4.5 0 1 1-4.5 4.5m-1.3 1.5L2 12l1.5 1.5m14-6a4.5 4.5 0 1 0 4.5 4.5m-1.5 1.5 1.5-1.5 1.3 1.5"/></symbol>
     <symbol id="icon-reverse" viewBox="0 0 24 24"><path d="M20 8H4m4-4L4 8l4 4m-4 4h16m-4-4 4 4-4 4"/></symbol>
+    <symbol id="icon-monochrome" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></symbol>
   </svg>
 
   <aside class="toolbox" aria-label="Marbling controls">
@@ -49,14 +50,13 @@
       </div>
       <section id="panel-canvas" class="tab-panel" role="tabpanel" aria-labelledby="tab-canvas">
         <div class="pattern-grid" role="group" aria-label="Starting pattern">
-          <button type="button" data-pattern="11" aria-pressed="true" aria-label="Ribbons" title="Ribbons"><span class="pattern-preview ribbons"></span></button>
-          <button type="button" data-pattern="10" aria-pressed="false" aria-label="Lava" title="Lava"><span class="pattern-preview lava"></span></button>
-          <button type="button" data-pattern="1" aria-pressed="false" aria-label="Veins" title="Veins"><span class="pattern-preview veins"></span></button>
-          <button type="button" data-pattern="2" aria-pressed="false" aria-label="Pools" title="Pools"><span class="pattern-preview pools"></span></button>
-          <button type="button" data-pattern="3" aria-pressed="false" aria-label="Rings" title="Rings"><span class="pattern-preview rings"></span></button>
-          <button type="button" data-pattern="4" aria-pressed="false" aria-label="Feather" title="Feather"><span class="pattern-preview feather"></span></button>
-          <button type="button" data-pattern="0" aria-pressed="false" aria-label="Blank" title="Blank"><span class="pattern-preview blank"></span></button>
-          <button type="button" data-pattern="12" aria-pressed="false" aria-label="Black and white" title="Black and white"><span class="pattern-preview monochrome"></span></button>
+          <button type="button" data-pattern="11" aria-pressed="true" aria-label="Ribbons" title="Ribbons"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="10" aria-pressed="false" aria-label="Lava" title="Lava"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="1" aria-pressed="false" aria-label="Veins" title="Veins"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="2" aria-pressed="false" aria-label="Pools" title="Pools"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="3" aria-pressed="false" aria-label="Rings" title="Rings"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="4" aria-pressed="false" aria-label="Feather" title="Feather"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
+          <button type="button" data-pattern="0" aria-pressed="false" aria-label="Blank" title="Blank"><canvas class="pattern-preview" width="1" height="1" aria-hidden="true"></canvas></button>
         </div>
         <div class="actions">
           <button id="undo" class="icon-button" type="button" aria-label="Undo" title="Undo" disabled><svg aria-hidden="true"><use href="#icon-undo"/></svg></button>
@@ -66,6 +66,7 @@
       <section id="panel-colors" class="tab-panel" role="tabpanel" aria-labelledby="tab-colors" hidden>
         <div id="palette" class="palette" role="group" aria-label="Ink palette"></div>
         <div class="actions">
+          <button id="monochrome" class="icon-button" type="button" aria-label="Black and white" title="Black and white" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-monochrome"/></svg></button>
           <label class="icon-button color-editor" title="Edit selected ink">
             <svg aria-hidden="true"><use href="#icon-edit"/></svg>
             <input id="ink-color" type="color" aria-label="Edit selected ink">

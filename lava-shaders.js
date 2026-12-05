@@ -84,7 +84,6 @@ export const seedShader = `${header}
 layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
-uniform bool monochrome;
 ${marbleFields}
 
 float pool(vec2 p, vec2 center, vec2 radii) {
@@ -112,17 +111,6 @@ void ribbonSeed(vec2 p) {
 
 void main() {
   vec2 p = (uv - 0.5) * vec2(4.0 / 3.0, 1.0);
-  if (monochrome) {
-    float waves = 6.2831853 * (3.65 * (p.y + 0.16 * sin(5.6 * p.x)) +
-                  0.31 * sin(5.0 * p.y - 3.0 * p.x));
-    float band = sin(waves);
-    float width = clamp(0.55 * fwidth(waves), 0.01, 0.93);
-    float white = smoothstep(-width, width, band);
-    pigmentA = vec4(1.0 - white, white, 0, 0);
-    pigmentB = vec4(0);
-    velocity = vec4(0, 0, 1.0 - uv.y, 0);
-    return;
-  }
   if (ribbons) {
     ribbonSeed(p);
     return;
