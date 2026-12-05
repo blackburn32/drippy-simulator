@@ -37,7 +37,6 @@ const currentReverse = document.querySelector("#current-reverse");
 const currentParameters = document.querySelector("#current-parameters");
 const viscosity = document.querySelector("#viscosity");
 const resetLiquid = document.querySelector("#reset-liquid");
-const viscosityByPattern = new Map();
 const palette = document.querySelector("#palette");
 const history = [];
 const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4 || (navigator.deviceMemory ?? 8) <= 4;
@@ -73,7 +72,7 @@ let playing = initial.playing;
 let flowTime = 0;
 const flowAmount = 0.65;
 const brushStrength = 0.58;
-const brushPulseInterval = 48;
+const heldBrushCadence = 48;
 let currentPattern = initial.current;
 let reversedCurrent = initial.reversed;
 let currentBeforeLava = selectedPattern === LAVA_PATTERN ? { pattern: 0, intensity: 45, reversed: false } : undefined;
@@ -83,7 +82,7 @@ let keyboardPoint = [0.5, 0.5];
 const pending = [];
 size.value = initial.size;
 currentStrength.value = initial.intensity;
-viscosityByPattern.set(selectedPattern, initial.viscosity);
+viscosity.value = initial.viscosity;
 
 function updateSetupURL() {
   if (urlUpdateQueued) return;
@@ -164,10 +163,8 @@ function reflectRange(control) {
 function showLiquidSettings() {
   viscosity.disabled = resetLiquid.disabled = !usesFluid();
   if (viscosity.disabled) return;
-  const defaults = liquidDefaults[selectedPattern];
-  viscosity.value = viscosityByPattern.get(selectedPattern) ?? defaults.viscosity;
   reflectRange(viscosity);
-  engine.configureLiquid({ ...defaults, viscosity: Number(viscosity.value) });
+  engine.configureLiquid({ ...liquidDefaults[selectedPattern], viscosity: Number(viscosity.value) });
   updateSetupURL();
 }
 
@@ -206,16 +203,16 @@ function repeatsWhileHeld(stroke) {
 function pulseBrush(now) {
   const stroke = activeStroke;
   if (!repeatsWhileHeld(stroke)) return;
-  const elapsed = now - stroke.lastPulse;
-  if (elapsed < brushPulseInterval) return;
+  const elapsed = Math.min(now - stroke.lastPulse, 55);
+  if (elapsed < (lowPower ? 28 : 15)) return;
   stroke.lastPulse = now;
-  stroke.holdTime += Math.min(elapsed, 80) / 1000;
+  stroke.holdTime += elapsed / 1000;
   if (stroke.mode === 5) {
     // The added ink spreads into the filled tray as the hold continues.
     const spread = 1 + 1.1 * (1 - Math.exp(-stroke.holdTime / 1.8));
     stamp(stroke, stroke.point, [0, 0], 1, stroke.radius * spread);
   } else {
-    stamp(stroke, stroke.point, [0, 0], 0.55);
+    stamp(stroke, stroke.point, [0, 0], 0.55 * elapsed / heldBrushCadence);
   }
 }
 
@@ -238,7 +235,9 @@ function render() {
 function animate(now) {
   frame = 0;
   const elapsed = now - lastAnimation;
-  if ((playing || settling || repeatsWhileHeld(activeStroke)) && elapsed < (lowPower ? 40 : 30) && !pending.length) {
+  const dragging = activeStroke && activeStroke.point !== activeStroke.last;
+  const brushing = dragging || repeatsWhileHeld(activeStroke) || pending.length > 0;
+  if (!brushing && (playing || settling) && elapsed < (lowPower ? 40 : 30)) {
     schedule();
     return;
   }
@@ -247,6 +246,7 @@ function animate(now) {
     flowTime = (flowTime + seconds) % (200 * Math.PI);
   }
   lastAnimation = now;
+  if (dragging) continueStroke(activeStroke.point, now);
   pulseBrush(now);
   if (settling) {
     const { stroke, direction, remaining } = settling;
@@ -364,7 +364,7 @@ function renderPreviews(now) {
       for (const button of patternButtons) {
         const pattern = Number(button.dataset.pattern);
         if (button.disabled || (!previewEngine.supportsLava && !isSeedPattern(pattern))) continue;
-        previewEngine.configureLiquid(liquidDefaults[pattern]);
+        previewEngine.configureLiquid({ ...liquidDefaults[pattern], viscosity: Number(viscosity.value) });
         previewEngine.preset(pattern, presetSeed);
         drawPreview(button.querySelector("canvas"));
       }
@@ -435,22 +435,26 @@ function enqueueStamp(stroke, point, direction, factor, radius = stroke.radius) 
   pending.push([stroke.mode, material, motion, radius, stroke.force * factor, stroke.ink]);
 }
 
-function continueStroke(point) {
+function continueStroke(point, now) {
   const stroke = activeStroke;
-  stroke.point = point;
-  const dx = (point[0] - stroke.last[0]) * 4 / 3;
-  const dy = point[1] - stroke.last[1];
+  const from = stroke.last;
+  stroke.last = point;
+  const dx = (point[0] - from[0]) * 4 / 3;
+  const dy = point[1] - from[1];
   const distance = Math.hypot(dx, dy);
-  const spacing = stroke.radius * (stroke.mode === 5 ? 0.6 : stroke.mode === 8 && usesFluid() ? 0.14 : 0.23);
-  const steps = Math.min(50, Math.floor(distance / spacing));
-  if (!steps) return;
-  stroke.lastPulse = performance.now();
+  if (distance === 0) return;
+  // Consume every frame's movement, subdividing fast segments without waiting
+  // for a slow pointer to cross a brush-sized spacing threshold.
+  const spacing = Math.min(0.006, stroke.radius * 0.13);
+  const steps = Math.min(48, Math.ceil(distance / spacing));
+  stroke.lastPulse = now;
   stroke.holdTime = 0;
-  const step = [dx * spacing / distance, dy * spacing / distance];
+  const step = [dx / steps, dy / steps];
+  const factor = stroke.mode === 7 ? Math.min(1, distance / (steps * stroke.radius * 0.23)) : 1;
   stroke.direction = step;
   for (let index = 0; index < steps; index++) {
-    stroke.last = [stroke.last[0] + step[0] * 3 / 4, stroke.last[1] + step[1]];
-    stamp(stroke, stroke.last, step);
+    const fraction = (index + (stroke.mode === 5 ? 1 : 0.5)) / steps;
+    stamp(stroke, [from[0] + dx * 0.75 * fraction, from[1] + dy * fraction], step, factor);
   }
 }
 
@@ -480,18 +484,17 @@ canvas.addEventListener("pointermove", event => {
   if (!engine || (activeStroke && activeStroke.pointer !== event.pointerId)) return;
   const point = canvasPoint(event);
   if (event.pointerType !== "touch") positionCursor(point);
-  if (activeStroke) continueStroke(point);
+  if (activeStroke) {
+    activeStroke.point = point;
+    schedule();
+  }
 });
 
 canvas.addEventListener("pointerup", event => {
   if (activeStroke?.pointer !== event.pointerId) return;
   const point = canvasPoint(event);
-  continueStroke(point);
+  continueStroke(point, performance.now());
   const stroke = activeStroke;
-  if (stroke.mode === 6 || stroke.mode === 8) {
-    const finalStep = [(point[0] - stroke.last[0]) * 4 / 3, point[1] - stroke.last[1]];
-    if (Math.hypot(...finalStep) > 0.001) stamp(stroke, point, finalStep);
-  }
   finishStroke();
   if (playing && !usesFluid() && stroke.saved && stroke.direction && (stroke.mode === 6 || stroke.mode === 7)) {
     settling = { stroke, direction: stroke.direction, remaining: 12 };
@@ -611,14 +614,15 @@ currentReverse.addEventListener("click", () => {
 });
 
 viscosity.addEventListener("input", () => {
-  viscosityByPattern.set(selectedPattern, Number(viscosity.value));
   showLiquidSettings();
+  invalidatePreviews();
 });
 
 resetLiquid.addEventListener("click", () => {
-  viscosityByPattern.delete(selectedPattern);
+  viscosity.value = liquidDefaults[selectedPattern].viscosity;
   showLiquidSettings();
-  notice.textContent = "Reset viscosity for this pattern.";
+  invalidatePreviews();
+  notice.textContent = "Viscosity reset.";
 });
 
 inkInput.addEventListener("input", () => {
