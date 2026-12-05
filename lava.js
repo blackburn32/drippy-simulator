@@ -2,7 +2,7 @@ import {
   brushShader, carryShader, colorGuideShader, divergenceShader, fillShader, geometryShader, momentumShader, pressureShader,
   patternSeedShader, photoDisplayShader, photoSeedShader, projectShader, refineShader, releaseShader, seedShader, separateColorsShader, stopCarryShader,
   sumShader, transportShader, volumeShader, waxDisplayShader,
-} from "./lava-shaders.js?v=39";
+} from "./lava-shaders.js?v=40";
 
 export const LAVA_PATTERN = 10;
 export const RIBBONS_PATTERN = 11;

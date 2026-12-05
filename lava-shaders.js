@@ -1,6 +1,7 @@
 import { marbleFields } from "./marbling.js?v=10";
 import { brushMap } from "./brush-map.js?v=15";
 import { PHOTO_COLOR_COUNT } from "./setup.js?v=4";
+import { minimumCoastSpeed } from "./stroke-motion.js?v=1";
 
 const header = `#version 300 es
 precision highp float;
@@ -885,14 +886,17 @@ float stream(vec2 position, vec2 axis, vec2 extent, float lead) {
 void main() {
   velocity = cellAt(a);
   float speed = length(motion);
+  float power = smoothstep(${minimumCoastSpeed}, 0.64, speed);
+  if (power <= 0.0) return;
   vec2 axis = motion / speed;
   float grip = paintGrip();
   // Water-like smudges keep moving ahead as a broad jet. Thick paint
   // and the comb keep a shorter wake near the end of the stroke.
   float fluidity = smudge ? pow(1.0 - viscosity, 1.45) : 0.0;
-  vec2 extent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip)
-                          + fluidity * vec2(1.55, 0.48));
-  float lead = (0.24 + 0.13 * fluidity) * extent.x;
+  float wake = power * (2.0 - power);
+  vec2 extent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip) * mix(0.60, 1.0, wake)
+                          + fluidity * wake * vec2(1.55, 0.48));
+  float lead = (0.24 + 0.13 * fluidity * wake) * extent.x;
   vec2 h = pixel();
   vec2 corner = uv + 0.5 * h;
   float here = stream(corner, axis, extent, lead);
@@ -901,10 +905,9 @@ void main() {
   float weight = 1.0 - smoothstep(0.56, 1.10, length(jetCoordinates(uv, axis, extent, lead)));
   if (weight <= 0.0) return;
   if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
-  float power = smoothstep(0.018, mix(0.48, 0.23, fluidity), speed);
   float impulse = mix(0.40, 0.23, grip) + 0.76 * fluidity;
   velocity.xy = clamp(velocity.xy + jet * power * impulse, vec2(-0.44), vec2(0.44));
-  velocity.w = max(velocity.w, weight * (mix(0.93, 0.66, grip) + 0.07 * fluidity) * mix(0.60, 1.0, power));
+  velocity.w = max(velocity.w, weight * (mix(0.93, 0.66, grip) + 0.07 * fluidity) * wake);
 }`;
 
 export const photoDisplayShader = `${header}

@@ -1,8 +1,9 @@
-import { createEngine } from "./engine.js?v=41";
+import { createEngine } from "./engine.js?v=42";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=41";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, PHOTO_PATTERN } from "./lava.js?v=42";
 import { themes, shownPalette, linearPalette, readSetup, setupURL, hostedImageURL, PHOTO_COLOR_COUNT } from "./setup.js?v=4";
 import { photoPigments, readPhoto } from "./photo.js?v=3";
+import { minimumCoastSpeed, recordStrokePoint, strokeReleaseVelocity } from "./stroke-motion.js?v=1";
 
 const tools = {
   drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
@@ -487,9 +488,6 @@ function continueStroke(point, now) {
   const dy = point[1] - from[1];
   const distance = Math.hypot(dx, dy);
   if (distance === 0) return;
-  const elapsed = Math.max(8, Math.min(55, now - stroke.lastMovement));
-  stroke.lastMovement = now;
-  stroke.releaseMotion = [1000 * dx / elapsed, 1000 * dy / elapsed];
   // Consume every frame's movement, subdividing fast segments without waiting
   // for a slow pointer to cross a brush-sized spacing threshold.
   const spacing = Math.min(0.006, stroke.radius * 0.13);
@@ -518,9 +516,12 @@ canvas.addEventListener("pointerdown", event => {
   settling = undefined;
   flush();
   const point = canvasPoint(event);
+  const tool = settings();
+  const coasts = tool.mode === tools.smudge.mode || tool.mode === tools.comb.mode;
   activeStroke = {
-    ...settings(), last: point, point, pointer: event.pointerId, saved: false,
-    lastPulse: performance.now(), lastMovement: performance.now(), holdTime: 0,
+    ...tool, last: point, point, pointer: event.pointerId, saved: false,
+    lastPulse: performance.now(), holdTime: 0,
+    motionSamples: coasts ? [{ point, time: event.timeStamp }] : undefined,
   };
   canvas.setPointerCapture(event.pointerId);
   if (event.pointerType !== "touch") positionCursor(point);
@@ -533,6 +534,7 @@ canvas.addEventListener("pointermove", event => {
   if (event.pointerType !== "touch") positionCursor(point);
   if (activeStroke) {
     activeStroke.point = point;
+    if (activeStroke.motionSamples) recordStrokePoint(activeStroke.motionSamples, point, event.timeStamp);
     schedule();
   }
 });
@@ -544,10 +546,10 @@ canvas.addEventListener("pointerup", event => {
   continueStroke(point, now);
   const stroke = activeStroke;
   finishStroke();
-  if (playing && usesFluid() && (stroke.mode === 6 || stroke.mode === 8) && stroke.saved && stroke.releaseMotion) {
-    const fade = Math.max(0, 1 - (now - stroke.lastMovement) / 110);
-    const motion = stroke.releaseMotion.map(component => component * fade);
-    if (Math.hypot(...motion) > 0.018) {
+  if (playing && usesFluid() && stroke.saved && stroke.motionSamples) {
+    recordStrokePoint(stroke.motionSamples, point, event.timeStamp);
+    const motion = strokeReleaseVelocity(stroke.motionSamples);
+    if (Math.hypot(...motion) > minimumCoastSpeed) {
       pending.push([releaseStroke, point, motion, stroke.radius, stroke.mode === tools.smudge.mode]);
       schedule();
     }
