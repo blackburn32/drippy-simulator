@@ -681,7 +681,8 @@ layout(location = 0) out vec4 pigmentA;
 layout(location = 1) out vec4 pigmentB;
 layout(location = 2) out vec4 velocity;
 uniform vec2 point, motion;
-uniform float radius, strength, toolFlow;
+uniform float radius, strength, toolFlow, smudgeStep;
+uniform bool addWake;
 uniform int tool, ink;
 ${brushMap}
 ${cubicSampling}
@@ -714,6 +715,49 @@ void resolveCombPigments() {
   pigmentB.r = mix(pigmentB.r, fifthSquared * mass, amount);
 }
 
+struct SmudgeInk { vec4 first; float fifth; };
+
+float smudgeStream(vec2 corner, vec2 scale, vec2 direction) {
+  vec2 offset = (corner - point) * scale;
+  vec2 wall = min(corner, 1.0 - corner) * scale;
+  float taper = smoothstep(0.0, radius, min(wall.x, wall.y));
+  float falloff = max(0.0, 1.0 - dot(offset, offset) / (radius * radius));
+  return dot(offset, direction) * taper * falloff * falloff;
+}
+
+SmudgeInk smudgeFlux(vec2 cell, vec2 axis, vec2 scale, vec2 direction) {
+  vec2 corner = uv + (cell + 0.5) * pixel();
+  vec2 tangent = vec2(1.0 - axis.x, 1.0 - axis.y);
+  float speed = (axis.x - axis.y) * (smudgeStream(corner, scale, direction)
+              - smudgeStream(corner - tangent * pixel(), scale, direction));
+  speed *= smudgeStep / (pixel().y * pixel().y);
+  vec2 upwind = speed >= 0.0 ? cell : cell + axis;
+  vec2 downwind = speed >= 0.0 ? cell + axis : cell;
+  vec2 outside = 2.0 * upwind - downwind;
+  vec4 from = sampleAt(a, upwind), back = from - sampleAt(a, outside).rgba;
+  vec4 forward = sampleAt(a, downwind) - from;
+  float fifth = sampleAt(b, upwind).r;
+  float backFifth = fifth - sampleAt(b, outside).r;
+  float forwardFifth = sampleAt(b, downwind).r - fifth;
+  float correction = 0.5 * (1.0 - abs(speed));
+  vec4 slope = 0.5 * (sign(back) + sign(forward)) * min(abs(back), abs(forward));
+  float slopeFifth = 0.5 * (sign(backFifth) + sign(forwardFifth)) * min(abs(backFifth), abs(forwardFifth));
+  vec4 first = from + correction * slope;
+  fifth += correction * slopeFifth;
+  float total = fullCanvas ? max(0.001, phase(first, fifth)) : 1.0;
+  return SmudgeInk(speed * first / total, speed * fifth / total);
+}
+
+void smudgePigments(vec2 scale, vec2 displacement) {
+  vec2 direction = vec2(-displacement.y, displacement.x);
+  SmudgeInk right = smudgeFlux(vec2(0), east, scale, direction);
+  SmudgeInk left = smudgeFlux(-east, east, scale, direction);
+  SmudgeInk top = smudgeFlux(vec2(0), north, scale, direction);
+  SmudgeInk bottom = smudgeFlux(-north, north, scale, direction);
+  pigmentA += left.first - right.first + bottom.first - top.first;
+  pigmentB.r += left.fifth - right.fifth + bottom.fifth - top.fifth;
+}
+
 void main() {
   vec2 scale = vec2(4.0 / 3.0, 1.0);
   vec2 offset = (uv - point) * scale;
@@ -725,9 +769,14 @@ void main() {
   bool stirring = tool != 8 || dot(motion, motion) > 0.0;
   float wake = stirring ? toolFlow : 0.0;
   float reach = radius * mix(1.16, 1.65, wake);
+  if (tool == 6) reach = max(reach, radius + pixel().y);
   if (r >= reach) return;
   float history = velocity.w;
   float grip = paintGrip();
+  if (tool == 6) {
+    smudgePigments(scale, motion * (1.6 * strength * mix(1.0, 1.65, grip)));
+    if (!addWake) return;
+  }
   if (activation(history) <= 0.0) velocity.xy = vec2(0.0);
   if (tool == 5) {
     float drop = radius * mix(0.30, 0.74, strength);
@@ -758,7 +807,7 @@ void main() {
     float gripFalloff = mix(1.0, weight, 0.65 * grip);
     vec2 source = brushSource(tool, offset, motion, radius, strength * mix(1.0, stretch, grip) * gripFalloff, weight);
     vec2 displaced = point + source / scale;
-    pullPigments(displaced);
+    if (tool != 6) pullPigments(displaced);
     pigmentB.g = texture(b, displaced).g;
     pigmentB.g = mix(pigmentB.g, max(0.0, pigmentB.g), min(1.0, 4.0 * weight));
     velocity = texture(c, displaced);

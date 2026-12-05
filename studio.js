@@ -1,14 +1,8 @@
-import { createEngine } from "./engine.js?v=36";
+import { createEngine } from "./engine.js?v=37";
 import { flowPoint } from "./flow.js?v=3";
-import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN, RIBBONS_PATTERN } from "./lava.js?v=36";
+import { isFluidPattern, isSeedPattern, liquidDefaults, LAVA_PATTERN } from "./lava.js?v=37";
+import { themes, shownPalette, linearPalette, readSetup, setupURL } from "./setup.js?v=1";
 
-const themes = [
-  ["#34176a", "#7948e9", "#fc7347", "#ffdab0", "#eca3dd", "#211430"],
-  ["#1a5661", "#31aa91", "#f48160", "#ffe3a1", "#b3e4d8", "#16343e"],
-  ["#45256f", "#b34882", "#ef4e59", "#ffb767", "#f9dfba", "#241a37"],
-  ["#0f4355", "#3a68d4", "#ceef63", "#fcf2c7", "#78d5c6", "#192845"],
-  ["#642d41", "#be5c6e", "#ce8139", "#ffe4c4", "#b5b4db", "#301e2b"],
-];
 const tools = {
   drop: { mode: 5, help: "Hold or drag to keep adding ink from the selected swatch." },
   smudge: { mode: 6, help: "Drag through the ink to pull it into veins." },
@@ -53,16 +47,19 @@ const presetSeed = 17;
 const lavaCurrent = { pattern: 2, intensity: 45, reversed: false };
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const previewInterval = 1000 / 15;
+const siteRoot = new URL("./", import.meta.url);
+const initial = readSetup(new URL(location.href), !reducedMotion.matches);
+let urlUpdateQueued = false;
 
-let normalColors = [...themes[0]];
-let monochrome = false;
-let inverted = false;
+let normalColors = initial.colors;
+let monochrome = initial.mono !== 0;
+let inverted = initial.mono === 2;
 let colors = normalColors;
 let pigmentColors;
-let selectedInk = 0;
-let selectedTool = "swirl";
-let selectedPattern = RIBBONS_PATTERN;
-let theme = 0;
+let selectedInk = initial.ink;
+let selectedTool = initial.brush;
+let selectedPattern = initial.pattern;
+let theme = initial.theme;
 let engine;
 let previewEngine;
 let previewsDirty = true;
@@ -72,18 +69,36 @@ let previewAge = 0;
 let activeStroke;
 let settling;
 let frame = 0;
-let playing = !reducedMotion.matches;
+let playing = initial.playing;
 let flowTime = 0;
 const flowAmount = 0.65;
 const brushStrength = 0.58;
 const brushPulseInterval = 48;
-let currentPattern = 0;
-let reversedCurrent = false;
-let currentBeforeLava;
+let currentPattern = initial.current;
+let reversedCurrent = initial.reversed;
+let currentBeforeLava = selectedPattern === LAVA_PATTERN ? { pattern: 0, intensity: 45, reversed: false } : undefined;
 let lastAnimation = 0;
 let cursorPoint;
 let keyboardPoint = [0.5, 0.5];
 const pending = [];
+size.value = initial.size;
+currentStrength.value = initial.intensity;
+viscosityByPattern.set(selectedPattern, initial.viscosity);
+
+function updateSetupURL() {
+  if (urlUpdateQueued) return;
+  urlUpdateQueued = true;
+  queueMicrotask(() => {
+    urlUpdateQueued = false;
+    const current = readCurrent();
+    const url = setupURL(siteRoot, {
+      pattern: selectedPattern, theme, colors: normalColors, mono: monochrome ? (inverted ? 2 : 1) : 0,
+      brush: selectedTool, ink: selectedInk, size: Number(size.value), viscosity: Number(viscosity.value),
+      current: current.pattern, intensity: current.intensity, reversed: current.reversed, playing,
+    });
+    if (url.href !== location.href) window.history.replaceState(null, "", url);
+  });
+}
 
 const swatches = colors.slice(0, 5).map((_, index) => {
   const button = document.createElement("button");
@@ -98,11 +113,11 @@ function selectInk(index) {
   selectedInk = index;
   inkInput.value = colors[index];
   swatches.forEach((button, i) => button.setAttribute("aria-pressed", i === index));
+  updateSetupURL();
 }
 
 function updatePalette() {
-  const blackAndWhite = inverted ? ["#ffffff", "#000000"] : ["#000000", "#ffffff"];
-  colors = monochrome ? normalColors.map((_, index) => blackAndWhite[index % 2]) : normalColors;
+  colors = shownPalette(normalColors, monochrome ? (inverted ? 2 : 1) : 0);
   monochromeButton.setAttribute("aria-pressed", monochrome);
   inkInput.disabled = monochrome;
   const shuffleLabel = monochrome ? "Invert black and white" : "Shuffle palette";
@@ -115,9 +130,7 @@ function updatePalette() {
     swatch.setAttribute("aria-label", `Ink ${index + 1}, ${color}`);
   });
   selectInk(selectedInk);
-  pigmentColors = new Float32Array(colors.flatMap(color =>
-    [1, 3, 5].map(start => (Number.parseInt(color.slice(start, start + 2), 16) / 255) ** 2.2)
-  ));
+  pigmentColors = linearPalette(colors);
   document.documentElement.style.setProperty("--ink-1", colors[0]);
   invalidatePreviews();
   schedule();
@@ -127,6 +140,7 @@ function selectTool(name) {
   selectedTool = name;
   toolButtons.forEach(button => button.setAttribute("aria-pressed", button.dataset.tool === name));
   help.textContent = tools[name].help;
+  updateSetupURL();
 }
 
 function usesFluid() {
@@ -138,6 +152,7 @@ function showPattern(pattern) {
   patternButtons.forEach(button => button.setAttribute("aria-pressed", Number(button.dataset.pattern) === pattern));
   showLiquidSettings();
   currentPanel.hidden = !usesFluid();
+  updateSetupURL();
 }
 
 function reflectRange(control) {
@@ -153,6 +168,7 @@ function showLiquidSettings() {
   viscosity.value = viscosityByPattern.get(selectedPattern) ?? defaults.viscosity;
   reflectRange(viscosity);
   engine.configureLiquid({ ...defaults, viscosity: Number(viscosity.value) });
+  updateSetupURL();
 }
 
 function saveArtwork(motion) {
@@ -547,6 +563,7 @@ patternButtons.forEach(button => button.addEventListener("click", () => {
 
 size.addEventListener("input", () => {
   reflectRange(size);
+  updateSetupURL();
   if (cursorPoint && !cursor.hidden) positionCursor(cursorPoint);
 });
 reflectRange(size);
@@ -578,6 +595,7 @@ function updateCurrent() {
   currentReverse.setAttribute("aria-pressed", reversedCurrent);
   reflectRange(currentStrength);
   engine?.configureCurrent(currentPattern, reversedCurrent ? -intensity : intensity);
+  updateSetupURL();
   lastAnimation = 0;
   schedule();
 }
@@ -629,6 +647,7 @@ function showMotion() {
   motionButton.setAttribute("aria-label", label);
   motionButton.title = label;
   motionButton.querySelector("use").setAttribute("href", playing ? "#icon-pause" : "#icon-play");
+  updateSetupURL();
 }
 
 motionButton.addEventListener("click", () => {
@@ -691,15 +710,11 @@ function startEngine() {
       choice.disabled = !engine.supportsLava;
       choice.title = engine.supportsLava ? choice.getAttribute("aria-label") : "This pattern requires compatible floating-point WebGL rendering.";
     }
-    showPattern(engine.supportsLava ? RIBBONS_PATTERN : Number(patternButtons[0].dataset.pattern));
+    const pattern = engine.supportsLava || isSeedPattern(selectedPattern) ? selectedPattern : Number(patternButtons[0].dataset.pattern);
+    showPattern(pattern);
     engine.configureFill(true, false);
     engine.configureMomentum(true);
-    if (currentBeforeLava) {
-      setCurrent(currentBeforeLava);
-      currentBeforeLava = undefined;
-    } else {
-      updateCurrent();
-    }
+    updateCurrent();
     engine.preset(selectedPattern, presetSeed);
     render();
     invalidatePreviews();
