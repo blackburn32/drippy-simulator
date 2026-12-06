@@ -871,13 +871,13 @@ uniform bool smudge;
 
 const vec2 scale = vec2(4.0 / 3.0, 1.0);
 
-vec2 jetCoordinates(vec2 position, vec2 axis, vec2 extent, float lead) {
-  vec2 offset = (position - point) * scale - axis * lead;
+vec2 jetCoordinates(vec2 position, vec2 axis, vec2 extent, float trail) {
+  vec2 offset = (position - point) * scale + axis * trail;
   return vec2(dot(offset, axis), dot(offset, vec2(-axis.y, axis.x))) / extent;
 }
 
-float stream(vec2 position, vec2 axis, vec2 extent, float lead) {
-  vec2 jet = jetCoordinates(position, axis, extent, lead);
+float stream(vec2 position, vec2 axis, vec2 extent, float trail) {
+  vec2 jet = jetCoordinates(position, axis, extent, trail);
   float taper = max(0.0, 1.0 - dot(jet, jet));
   vec2 wall = min(position, 1.0 - position) * scale;
   return jet.y * extent.y * taper * taper * smoothstep(0.0, extent.y, min(wall.x, wall.y));
@@ -890,27 +890,25 @@ void main() {
   if (power <= 0.0) return;
   vec2 axis = motion / speed;
   float grip = paintGrip();
-  // Extend the forward jet on fast flicks without raising the solver's
-  // velocity limit. The added reach fades out as the liquid gets thicker.
+  // Start the coast in the paint under the last brush stamp. The solver
+  // transfers that momentum as it reaches the surrounding liquid.
   float fluidity = smudge ? pow(1.0 - viscosity, 1.45) : 0.0;
-  float flick = smoothstep(0.45, 1.10, speed) * (1.0 - smoothstep(0.05, 0.60, viscosity));
-  flick *= smudge ? 1.0 : 0.65;
   float wake = power * (2.0 - power);
-  vec2 baseExtent = radius * (mix(vec2(1.20, 0.74), vec2(0.73, 0.48), grip) * mix(0.60, 1.0, wake)
-                              + fluidity * wake * vec2(1.55, 0.48));
-  vec2 extraExtent = min(radius, 0.11) * flick * vec2(1.85, 0.66);
-  vec2 extent = baseExtent + extraExtent;
-  float lead = (0.24 + 0.13 * fluidity * wake) * baseExtent.x + 0.72 * extraExtent.x;
+  vec2 extent = radius * mix(0.65, 1.0, wake)
+              * (mix(vec2(0.84, 0.61), vec2(0.65, 0.44), grip) + fluidity * vec2(0.15, 0.12));
+  float trail = min(0.22 * radius, 0.36 * extent.x);
   vec2 h = pixel();
   vec2 corner = uv + 0.5 * h;
-  float here = stream(corner, axis, extent, lead);
-  vec2 jet = vec2(here - stream(corner - h * north, axis, extent, lead),
-                  stream(corner - h * east, axis, extent, lead) - here) / h.y;
-  float weight = 1.0 - smoothstep(0.56, 1.10, length(jetCoordinates(uv, axis, extent, lead)));
+  float here = stream(corner, axis, extent, trail);
+  vec2 jet = vec2(here - stream(corner - h * north, axis, extent, trail),
+                  stream(corner - h * east, axis, extent, trail) - here) / h.y;
+  float weight = 1.0 - smoothstep(0.55, 1.0, length(jetCoordinates(uv, axis, extent, trail)));
   if (weight <= 0.0) return;
   if (activation(velocity.w) <= 0.0) velocity.xy = vec2(0.0);
-  float impulse = mix(0.40, 0.23, grip) + 0.76 * fluidity + 0.86 * flick;
-  velocity.xy = clamp(velocity.xy + jet * power * impulse, vec2(-0.44), vec2(0.44));
+  float impulse = mix(0.60, 0.30, grip) + 0.19 * fluidity;
+  float forward = max(0.0, dot(velocity.xy, axis));
+  float missing = clamp(1.0 - forward / 0.44, 0.0, 1.0);
+  velocity.xy = clamp(velocity.xy + jet * power * impulse * missing, vec2(-0.44), vec2(0.44));
   velocity.w = max(velocity.w, weight * (mix(0.93, 0.66, grip) + 0.07 * fluidity) * wake);
 }`;
 
